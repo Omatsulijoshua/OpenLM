@@ -290,6 +290,11 @@ jobs:
           chmod +x local_plugins/llama_flutter_android/scripts/*.sh
           bash local_plugins/llama_flutter_android/scripts/build_llama_ios.sh
 
+      - name: Prebuild stable-diffusion.cpp for iOS
+        run: |
+          chmod +x local_plugins/sd_flutter_android/scripts/*.sh
+          bash local_plugins/sd_flutter_android/scripts/build_sd_ios.sh
+
       - name: Build iOS (Unsigned IPA for AltStore/SideStore)
         run: |
           TAG="${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref_name }}"
