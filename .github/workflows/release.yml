@@ -7,9 +7,21 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v1.0.0)'
+        description: 'Release Tag (e.g. v1.1.0)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.1.0'
+      platforms:
+        description: 'Platforms to build'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - apple
+          - macos
+          - ios
+          - windows
+          - linux
 
 permissions:
   contents: write
@@ -18,6 +30,7 @@ jobs:
   # ── Windows Build ────────────────────────────────────────────────────────
   build-windows:
     name: Build Windows (x64)
+    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.platforms == 'all' || github.event.inputs.platforms == 'windows' }}
     runs-on: windows-latest
     steps:
       - name: Enable Git long paths on Windows
@@ -104,6 +117,7 @@ jobs:
   # ── Linux Build ──────────────────────────────────────────────────────────
   build-linux:
     name: Build Linux (x64)
+    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.platforms == 'all' || github.event.inputs.platforms == 'linux' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -144,7 +158,7 @@ jobs:
   build-android:
     name: Build Android APKs
     # Set this repository variable only after configuring the four signing secrets below.
-    if: ${{ vars.ANDROID_RELEASE_SIGNING_ENABLED == 'true' }}
+    if: ${{ vars.ANDROID_RELEASE_SIGNING_ENABLED == 'true' && (github.event_name != 'workflow_dispatch' || github.event.inputs.platforms == 'all') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -198,9 +212,10 @@ jobs:
           name: OpenLM-Android-APKs
           path: dist-apks/*.apk
 
-  # ── macOS & iOS Builds ───────────────────────────────────────────────────
-  build-apple:
-    name: Build macOS & iOS
+  # ── macOS Build ──────────────────────────────────────────────────────────
+  build-macos:
+    name: Build macOS (Universal)
+    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.platforms == 'all' || github.event.inputs.platforms == 'apple' || github.event.inputs.platforms == 'macos' }}
     runs-on: macos-15
     steps:
       - name: Checkout repository
@@ -220,41 +235,85 @@ jobs:
       - name: Prebuild llama.cpp for macOS
         run: |
           chmod +x local_plugins/llama_flutter_android/scripts/*.sh
-          bash local_plugins/llama_flutter_android/scripts/build_llama_macos.sh || true
+          bash local_plugins/llama_flutter_android/scripts/build_llama_macos.sh
 
       - name: Build macOS Release
         run: flutter build macos --release
 
-      - name: Package macOS App
+      - name: Package macOS ZIP & DMG
         run: |
-          zip -r OpenLM-macOS.zip build/macos/Build/Products/Release/OpenLM.app
+          TAG="${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref_name }}"
+          VER="${TAG#v}"
+          VER="${VER:-1.1.0}"
+          mkdir -p dist-macos dmg-stage
+          ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/OpenLM.app "dist-macos/OpenLM-${VER}-macOS.zip"
+          ditto build/macos/Build/Products/Release/OpenLM.app dmg-stage/OpenLM.app
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create -volname "OpenLM ${VER}" -srcfolder dmg-stage -ov -format UDZO "dist-macos/OpenLM-${VER}-macOS.dmg"
+          ls -lh dist-macos
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenLM-macOS
+          path: dist-macos/*
+
+  # ── iOS Build (Unsigned IPA for AltStore/SideStore) ──────────────────────
+  build-ios:
+    name: Build iOS (Unsigned IPA)
+    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.platforms == 'all' || github.event.inputs.platforms == 'apple' || github.event.inputs.platforms == 'ios' }}
+    # macos-26 provides Xcode 26.x / iOS 26.1+ SDK required by device_info_plus (isiOSAppOnVision).
+    runs-on: macos-26
+    steps:
+      - name: Check Xcode toolchain
+        run: |
+          xcodebuild -version
+          xcode-select -p
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
 
       - name: Prebuild llama.cpp for iOS
         run: |
-          bash local_plugins/llama_flutter_android/scripts/build_llama_ios.sh || true
+          command -v cmake >/dev/null || brew install cmake
+          command -v ninja >/dev/null || brew install ninja
+          chmod +x local_plugins/llama_flutter_android/scripts/*.sh
+          bash local_plugins/llama_flutter_android/scripts/build_llama_ios.sh
 
       - name: Build iOS (Unsigned IPA for AltStore/SideStore)
         run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref_name }}"
+          VER="${TAG#v}"
+          VER="${VER:-1.1.0}"
           flutter build ios --release --no-codesign
-          mkdir -p Payload
-          cp -r build/ios/iphoneos/Runner.app Payload/
-          zip -r OpenLM-iOS.ipa Payload
-          zip -r OpenLM-iOS.zip build/ios/iphoneos/Runner.app
+          mkdir -p dist-ios Payload
+          ditto build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -ry "dist-ios/OpenLM-${VER}-iOS.ipa" Payload
+          ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app "dist-ios/OpenLM-${VER}-iOS.zip"
+          ls -lh dist-ios
 
-      - name: Upload Apple Artifacts
+      - name: Upload iOS Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: OpenLM-Apple-Release
-          path: |
-            OpenLM-macOS.zip
-            OpenLM-iOS.ipa
-            OpenLM-iOS.zip
+          name: OpenLM-iOS
+          path: dist-ios/*
 
   # ── Publish GitHub Release ───────────────────────────────────────────────
   publish-release:
     name: Publish Release Assets
     if: always() && !cancelled()
-    needs: [build-windows, build-linux, build-android, build-apple]
+    needs: [build-windows, build-linux, build-android, build-macos, build-ios]
     runs-on: ubuntu-latest
     steps:
       - name: Download all build artifacts
@@ -271,6 +330,7 @@ jobs:
           else
             echo "RELEASE_TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_ENV
           fi
+          ls -lh release-assets || true
 
       - name: Create GitHub Release and Upload Assets
         uses: softprops/action-gh-release@v2
@@ -279,7 +339,7 @@ jobs:
           name: "OpenLM ${{ env.RELEASE_TAG }}"
           draft: false
           prerelease: false
-          generate_release_notes: true
+          generate_release_notes: ${{ github.event_name != 'workflow_dispatch' }}
           files: |
             release-assets/*
         env:
