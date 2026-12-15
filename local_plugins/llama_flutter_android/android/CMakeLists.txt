@@ -9,6 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Android 15 16KB page size compliance
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
 set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
+set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
 
 # ARM64 optimizations. No global -march: the CPU backend is built once per
 # Arm generation (below) and the best one for the phone is picked at runtime.
@@ -28,7 +29,7 @@ set(GGML_NATIVE OFF CACHE BOOL "Cross-compiling: never tune for the build host" 
 #    phones with unstable Vulkan drivers never initialise it.
 #  - libggml-rpc.so: phone cluster. A worker serves its CPU to other phones;
 #    a coordinator spreads model layers across the workers it adds.
-option(LLAMA_ANDROID_VULKAN "Build the Vulkan GPU backend" ON)
+option(LLAMA_ANDROID_VULKAN "Build the Vulkan GPU backend" OFF)
 option(LLAMA_ANDROID_RPC "Build the RPC backend (phone cluster)" ON)
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     set(GGML_BACKEND_DL ON CACHE BOOL "Load backends at runtime" FORCE)
@@ -87,22 +88,21 @@ endif()
     # It inherits the Ninja generator but not its path, so hand it a host
     # toolchain that points at the same ninja binary and the host compilers.
     # System compilers only: the NDK's clang (also on PATH) targets Android.
-    find_program(_host_cc  NAMES clang gcc cc
-        PATHS /usr/bin /usr/local/bin NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
-    find_program(_host_cxx NAMES clang++ g++ c++
-        PATHS /usr/bin /usr/local/bin NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+        set(_host_cc "C:/PROGRA~2/MICROS~2/2022/BUILDT~1/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe")
+        set(_host_cxx "C:/PROGRA~2/MICROS~2/2022/BUILDT~1/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe")
+    else()
+        find_program(_host_cc NAMES clang gcc cc
+            PATHS /usr/bin /usr/local/bin NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+        find_program(_host_cxx NAMES clang++ g++ c++
+            PATHS /usr/bin /usr/local/bin NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    endif()
     set(_vk_host_tc "${CMAKE_BINARY_DIR}/vk-shaders-gen-host-toolchain.cmake")
+    file(TO_CMAKE_PATH "${_host_cc}" _host_cc_cmake)
+    file(TO_CMAKE_PATH "${_host_cxx}" _host_cxx_cmake)
+    set(_host_make_cmake "C:/PROGRA~1/ANDROID/SDK/CMMAKE~1/3.22.1/bin/ninja.exe")
     file(WRITE "${_vk_host_tc}"
-"set(CMAKE_BUILD_TYPE Release)
-set(CMAKE_C_FLAGS -O2)
-set(CMAKE_CXX_FLAGS -O2)
-set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
-set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY NEVER)
-set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE NEVER)
-set(CMAKE_C_COMPILER \"${_host_cc}\")
-set(CMAKE_CXX_COMPILER \"${_host_cxx}\")
-set(CMAKE_MAKE_PROGRAM \"${CMAKE_MAKE_PROGRAM}\" CACHE FILEPATH \"\")
-")
+"set(CMAKE_BUILD_TYPE Release)\nset(CMAKE_C_FLAGS -O2)\nset(CMAKE_CXX_FLAGS -O2)\nset(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)\nset(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY NEVER)\nset(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE NEVER)\nset(CMAKE_C_COMPILER \"${_host_cc_cmake}\")\nset(CMAKE_CXX_COMPILER \"${_host_cxx_cmake}\")\nset(CMAKE_MAKE_PROGRAM \"${_host_make_cmake}\" CACHE FILEPATH \"\")\n")
     set(GGML_VULKAN_SHADERS_GEN_TOOLCHAIN "${_vk_host_tc}" CACHE FILEPATH "" FORCE)
 
     # Shaders are compiled with the NDK's own glslc.
@@ -158,6 +158,7 @@ if(ANDROID)
             ggml-cpu-android_armv9.2_2)
         if(TARGET ${target})
             target_link_libraries(${target} PRIVATE c++_shared)
+            target_link_options(${target} PRIVATE "-Wl,-z,max-page-size=16384")
         endif()
     endforeach()
 endif()
@@ -185,3 +186,7 @@ target_include_directories(llama_jni PRIVATE
     src/main/cpp/llama.cpp/include
     src/main/cpp/llama.cpp/ggml/include
 )
+
+
+
+

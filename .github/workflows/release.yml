@@ -20,6 +20,10 @@ jobs:
     name: Build Windows (x64)
     runs-on: windows-latest
     steps:
+      - name: Enable Git long paths on Windows
+        shell: pwsh
+        run: git config --global core.longpaths true
+
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
@@ -37,16 +41,65 @@ jobs:
       - name: Build Windows Release
         run: flutter build windows --release
 
-      - name: Package Windows Binary
+      - name: Package Windows Zip & Setup EXE
         shell: pwsh
         run: |
-          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath OpenLM-Windows-x64.zip
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ github.event.inputs.tag_name }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart('v')
+          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "1.1.0" }
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath "dist-windows\OpenLM-$ver-win-x64.zip" -Force
+
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $iscc = Get-ChildItem "C:\Program Files (x86)\Inno Setup*\ISCC.exe", "C:\Program Files\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (Test-Path $iscc) {
+            $iss = @"
+          [Setup]
+          AppId={{7B6E3A54-4C6E-4D1B-9F2A-8C9E1B42A110}
+          AppName=OpenLM
+          AppVersion=$ver
+          AppPublisher=OpenLM
+          DefaultDirName={autopf}\OpenLM
+          DefaultGroupName=OpenLM
+          DisableProgramGroupPage=yes
+          OutputDir=$PWD\dist-windows
+          OutputBaseFilename=OpenLM-$ver-win-x64-setup
+          SetupIconFile=$PWD\windows\runner\resources\app_icon.ico
+          Compression=lzma2/fast
+          SolidCompression=yes
+          WizardStyle=modern
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          PrivilegesRequired=lowest
+
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional icons:"
+
+          [Files]
+          Source: "$PWD\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+          [Icons]
+          Name: "{autoprograms}\OpenLM"; Filename: "{app}\openlm.exe"
+          Name: "{autodesktop}\OpenLM"; Filename: "{app}\openlm.exe"; Tasks: desktopicon
+
+          [Run]
+          Filename: "{app}\openlm.exe"; Description: "Launch OpenLM"; Flags: nowait postinstall skipifsilent
+          "@
+            ($iss -split "`r?`n" | ForEach-Object { $_.TrimStart() }) -join "`r`n" | Set-Content -Path OpenLM-setup.iss -Encoding ASCII
+            & $iscc OpenLM-setup.iss
+          }
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OpenLM-Windows-x64
-          path: OpenLM-Windows-x64.zip
+          path: dist-windows\*
 
   # ── Linux Build ──────────────────────────────────────────────────────────
   build-linux:
@@ -77,13 +130,15 @@ jobs:
 
       - name: Package Linux Binary
         run: |
-          tar -czvf OpenLM-Linux-x64.tar.gz -C build/linux/x64/release/bundle .
+          TAG="${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag_name || github.ref_name }}"
+          VER="${TAG#v}"
+          tar -czvf "OpenLM-${VER:-1.1.0}-linux-x64.tar.gz" -C build/linux/x64/release/bundle .
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4
         with:
           name: OpenLM-Linux-x64
-          path: OpenLM-Linux-x64.tar.gz
+          path: OpenLM-*-linux-x64.tar.gz
 
   # ── Android APKs ─────────────────────────────────────────────────────────
   build-android:
@@ -146,7 +201,7 @@ jobs:
   # ── macOS & iOS Builds ───────────────────────────────────────────────────
   build-apple:
     name: Build macOS & iOS
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

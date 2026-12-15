@@ -7,8 +7,12 @@ import '../controllers/settings_controller.dart';
 import '../views/home_view.dart';
 import '../views/chat_view.dart';
 import '../views/task_view.dart';
+import '../views/onboarding_view.dart';
+import '../views/launch_ad_gate_view.dart';
 
 abstract class AppRoutes {
+  static const onboarding = '/onboarding';
+  static const launchAd = '/launch-ad';
   static const home = '/';
   static const chat = '/chat';
   static const task = '/task';
@@ -17,8 +21,19 @@ abstract class AppRoutes {
 class AppPages {
   static final pages = [
     GetPage(
+      name: AppRoutes.onboarding,
+      page: () => const OnboardingView(),
+      transition: Transition.fadeIn,
+    ),
+    GetPage(
+      name: AppRoutes.launchAd,
+      page: () => const LaunchAdGateView(),
+      transition: Transition.fadeIn,
+    ),
+    GetPage(
       name: AppRoutes.home,
       page: () => const HomeView(),
+      transition: Transition.fadeIn,
       binding: BindingsBuilder(() {
         Get.lazyPut(() => HomeController());
         Get.lazyPut(() => ChatController());

@@ -71,6 +71,8 @@ class ModelController extends GetxController {
   static const localFilters = [
     'general',
     'image',
+    'audio',
+    'video',
     'uncensored',
     'vision',
     'npu'
@@ -81,8 +83,12 @@ class ModelController extends GetxController {
     // the loaded model is marked in place.
     final models = [...availableModels];
     models.sort((a, b) {
-      final aDownloaded = isDownloaded(a.filename);
-      final bDownloaded = isDownloaded(b.filename);
+      final aCloud = a.isCloudCatalogModel;
+      final bCloud = b.isCloudCatalogModel;
+      if (aCloud != bCloud) return aCloud ? 1 : -1;
+
+      final aDownloaded = !aCloud && isDownloaded(a.filename);
+      final bDownloaded = !bCloud && isDownloaded(b.filename);
       if (aDownloaded != bDownloaded) return aDownloaded ? -1 : 1;
 
       if (sortSmallestFirst.value) {
@@ -108,6 +114,10 @@ class ModelController extends GetxController {
           return isVisionModel(model);
         case 'image':
           return isImageModel(model);
+        case 'audio':
+          return isAudioModel(model);
+        case 'video':
+          return isVideoModel(model);
         case 'npu':
           return isNpuModel(model);
         case 'general':
@@ -340,9 +350,39 @@ class ModelController extends GetxController {
     );
   }
 
+  bool isAudioModel(AiModel model) {
+    if (model.isAudioCategory) return true;
+    final lower = '${model.name} ${model.filename}'.toLowerCase();
+    return AiModel.hasAudioMarker(lower);
+  }
+
+  bool isVideoModel(AiModel model) {
+    if (model.isVideoCategory) return true;
+    final lower = '${model.name} ${model.filename}'.toLowerCase();
+    return lower.contains('_video') ||
+        lower.contains('veo') ||
+        lower.contains('t2v') ||
+        lower.contains('motion clip');
+  }
+
   bool isImageModel(AiModel model) {
+    if (model.isCloudCatalogModel || isAudioModel(model) || isVideoModel(model)) {
+      return false;
+    }
     final lower = model.filename.toLowerCase();
     return model.runtime == AiModel.runtimeSd ||
+        lower.endsWith('.safetensors') ||
+        lower.endsWith('.coreml') ||
+        lower.endsWith('.mlpackage') ||
+        lower.endsWith('.mlmodelc') ||
+        model.template == 'sd';
+  }
+
+  bool isSdBackedModel(AiModel model) {
+    if (model.isCloudCatalogModel) return false;
+    final lower = model.filename.toLowerCase();
+    return isImageModel(model) ||
+        model.runtime == AiModel.runtimeSd ||
         lower.endsWith('.safetensors') ||
         lower.endsWith('.coreml') ||
         lower.endsWith('.mlpackage') ||
@@ -361,9 +401,12 @@ class ModelController extends GetxController {
   }
 
   bool isGeneralModel(AiModel model) =>
+      !model.isCloudCatalogModel &&
       !isVisionModel(model) &&
       !isUncensoredModel(model) &&
       !isImageModel(model) &&
+      !isAudioModel(model) &&
+      !isVideoModel(model) &&
       !isNpuModel(model);
 
   bool isNpuModel(AiModel model) {
@@ -593,6 +636,9 @@ class ModelController extends GetxController {
     if (_inference.loadedModelName.value == filename) {
       await _inference.unloadModel();
     }
+    if (_localImage.loadedModelName.value == filename) {
+      await _localImage.unloadModel();
+    }
   }
 
   Future<void> loadModel(String filename) async {
@@ -678,7 +724,7 @@ class ModelController extends GetxController {
     }
     if (isLiteRt && !await _confirmLiteRtGpuWarning()) return;
 
-    if (isImageModel(model ??
+    final effectiveModel = model ??
         AiModel(
           name: filename,
           filename: filename,
@@ -686,7 +732,17 @@ class ModelController extends GetxController {
           size: '',
           description: '',
           template: '',
-        ))) {
+        );
+
+    if (isSdBackedModel(effectiveModel)) {
+      if (_inference.isModelLoaded.value) {
+        await _inference.unloadModel();
+      }
+      final mediaMode = isAudioModel(effectiveModel)
+          ? LocalMediaMode.audio
+          : isVideoModel(effectiveModel)
+              ? LocalMediaMode.video
+              : LocalMediaMode.image;
       // Auto-download TAESD for fast VAE decode if not present
       String? taesdPath;
       try {
@@ -715,18 +771,35 @@ class ModelController extends GetxController {
       }
 
       // Progress shows inline on the model's card, like text models.
-      final result = await _localImage.loadModel(path,
-          modelName: filename, taesdPath: taesdPath);
+      final result = await _localImage.loadModel(
+        path,
+        modelName: filename,
+        taesdPath: taesdPath,
+        mediaMode: mediaMode,
+      );
 
       final isError = !_localImage.isModelLoaded.value;
+      if (!isError) {
+        await _settings.setInferenceMode('local');
+      }
+      final toastTitle = isError
+          ? 'Model Not Loaded'
+          : switch (mediaMode) {
+              LocalMediaMode.audio => 'Audio Model Ready',
+              LocalMediaMode.video => 'Video Model Ready',
+              LocalMediaMode.image => 'Image Model Ready',
+            };
       showToast(
-        isError ? 'Model Not Loaded' : 'Image Model',
+        toastTitle,
         result,
         tone: isError ? ToastTone.warning : ToastTone.success,
         duration:
             isError ? const Duration(seconds: 6) : const Duration(seconds: 2),
       );
     } else {
+      if (_localImage.isModelLoaded.value) {
+        await _localImage.unloadModel();
+      }
       // GGUF vision: pass the projector if it's on disk; otherwise fetch it
       // and load text-only for now.
       String? mmprojPath;

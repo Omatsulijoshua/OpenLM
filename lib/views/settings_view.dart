@@ -18,6 +18,7 @@ import '../services/cluster_service.dart';
 import '../services/ad_service.dart';
 import 'cluster_view.dart';
 import 'log_view.dart';
+import 'onboarding_view.dart';
 import '../core/haptics.dart';
 import '../widgets/android_banner_ad.dart';
 
@@ -169,6 +170,14 @@ class SettingsView extends GetView<SettingsController> {
                 value: '${device.totalRamGB.value.toStringAsFixed(1)} GB RAM',
                 builder: (ctx) => AppGroup(children: [_buildDeviceCard(ctx)]),
                 reactive: false,
+              ),
+              AppRow(
+                icon: Icons.explore_outlined,
+                title: 'App tour',
+                subtitle: 'Replay the OpenLM onboarding walkthrough',
+                chevron: true,
+                onTap: () =>
+                    Get.to(() => const OnboardingView(replayFromSettings: true)),
               ),
               AppRow(
                 icon: Icons.article_outlined,

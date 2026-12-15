@@ -25,6 +25,7 @@ import 'services/download_service.dart';
 import 'services/update_service.dart';
 import 'services/device_info_service.dart';
 import 'services/local_image_service.dart';
+import 'services/media_playback_service.dart';
 import 'services/app_log_service.dart';
 import 'services/crash_reporting_service.dart';
 import 'services/image_generation_notification_service.dart';
@@ -98,6 +99,7 @@ void main() {
     Get.put(DownloadService());
     if (UpdateService.isSupported) Get.put(UpdateService(), permanent: true);
     Get.put(LocalImageService());
+    Get.put(MediaPlaybackService(), permanent: true);
     final crashReporting =
         await Get.putAsync(() => CrashReportingService().init().timeout(
               const Duration(seconds: 10),
@@ -236,9 +238,20 @@ void _autoConfigureForDevice() {
 class OpenLMApp extends StatelessWidget {
   const OpenLMApp({super.key});
 
+  String _resolveInitialRoute() {
+    final onboardingCompleted = Get.isRegistered<HiveService>() &&
+        (Get.find<HiveService>().getSetting<bool>(
+              AppConstants.keyOnboardingCompleted,
+              defaultValue: false,
+            ) ??
+            false);
+    return onboardingCompleted ? AppRoutes.launchAd : AppRoutes.onboarding;
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = Get.find<SettingsController>();
+    final initialRoute = _resolveInitialRoute();
     return Obx(() {
       final themeMode = settings.themeMode.value;
       final scale = settings.fontScale.value; // read here → Obx tracks it
@@ -248,7 +261,7 @@ class OpenLMApp extends StatelessWidget {
         theme: AppTheme.lightTheme,
         darkTheme: AppTheme.darkTheme,
         themeMode: themeMode,
-        initialRoute: AppRoutes.home,
+        initialRoute: initialRoute,
         getPages: AppPages.pages,
         builder: (ctx, child) => MediaQuery(
           data: MediaQuery.of(ctx).copyWith(

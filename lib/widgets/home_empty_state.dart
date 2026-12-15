@@ -232,6 +232,14 @@ String providerLabel(SettingsController s) {
       return 'DeepSeek';
     case 'kimi':
       return 'Kimi';
+    case 'huggingface':
+      return 'Hugging Face';
+    case 'replicate':
+      return 'Replicate';
+    case 'fal':
+      return 'fal.ai';
+    case 'deepgram':
+      return 'Deepgram';
     case 'custom':
       final n = s.customCloudName.value.trim();
       return n.isEmpty ? 'a custom endpoint' : n;
@@ -317,10 +325,20 @@ class _ModelCard extends StatelessWidget {
           action = _ActionChip(t: t, label: 'Switch', onTap: _openModels);
         case _ModelState.readyImage:
           final backend = img.currentBackend.value;
-          icon = Icons.image_outlined;
+          final mode = img.activeMediaMode.value;
+          icon = switch (mode) {
+            LocalMediaMode.audio => Icons.music_note_rounded,
+            LocalMediaMode.video => Icons.videocam_outlined,
+            LocalMediaMode.image => Icons.image_outlined,
+          };
+          final modeText = switch (mode) {
+            LocalMediaMode.audio => 'Music / Audio generation',
+            LocalMediaMode.video => 'Video clip generation',
+            LocalMediaMode.image => 'Image generation',
+          };
           title = _prettyModel(img.loadedModelName.value);
           meta =
-              'Ready · Image generation · ${backend == Backend.cpu ? 'CPU' : backend.displayName.split(' ').first}';
+              'Ready · $modeText · ${backend == Backend.cpu ? 'CPU' : backend.displayName.split(' ').first}';
           dot = t.green;
           action = _ActionChip(t: t, label: 'Switch', onTap: _openModels);
         case _ModelState.noModels:
@@ -489,6 +507,24 @@ const _imageStarters = [
       'Flat editorial illustration of a city street, muted palette'),
 ];
 
+const _audioStarters = [
+  _Starter(Icons.music_note_rounded, 'Lo-fi chill hip-hop beat',
+      'lo-fi chill hip-hop beat with soft vinyl crackle and Rhodes piano'),
+  _Starter(Icons.piano_rounded, 'Cinematic ambient synth pad',
+      'warm cinematic ambient synthesizer pad, lush reverb, atmospheric'),
+  _Starter(Icons.graphic_eq_rounded, 'Upbeat acoustic guitar groove',
+      'upbeat acoustic guitar funk groove with tight drums and bassline'),
+];
+
+const _videoStarters = [
+  _Starter(Icons.videocam_outlined, 'Ocean waves rolling at sunset',
+      'cinematic ocean waves rolling onto a dark sand beach at sunset'),
+  _Starter(Icons.auto_awesome_motion_rounded, 'Neon cyberpunk rain street',
+      'futuristic neon city street in light rain, glowing reflections, cinematic'),
+  _Starter(Icons.rocket_launch_outlined, 'Floating lanterns over a river',
+      'glowing paper lanterns floating over a calm river at night, cinematic'),
+];
+
 /// Three tappable prompt pills. Sends right away when a model is ready;
 /// otherwise opens Models so the user can load one.
 class _Starters extends StatelessWidget {
@@ -514,15 +550,36 @@ class _Starters extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
+      final settings = Get.find<SettingsController>();
       final inf = Get.find<InferenceService>();
       final img = Get.find<LocalImageService>();
-      final isLocal =
-          Get.find<SettingsController>().inferenceMode.value == 'local';
-      final imageMode =
-          isLocal && img.isModelLoaded.value && !inf.isModelLoaded.value;
+      final isLocal = settings.inferenceMode.value == 'local';
+      final mediaMode =
+          isLocal && img.isModelLoaded.value && !inf.isModelLoaded.value
+              ? img.activeMediaMode.value
+              : null;
+      final cloudModel = settings.selectedCloudModelName.toLowerCase();
       final ready =
           !isLocal || inf.isModelLoaded.value || img.isModelLoaded.value;
-      final items = imageMode ? _imageStarters : _textStarters;
+      final List<_Starter> items;
+      if (mediaMode == LocalMediaMode.audio ||
+          (!isLocal &&
+              (cloudModel.startsWith('tts-') ||
+                  cloudModel.startsWith('aura') ||
+                  cloudModel.contains('musicgen') ||
+                  cloudModel.contains('audio')))) {
+        items = _audioStarters;
+      } else if (mediaMode == LocalMediaMode.video ||
+          (!isLocal &&
+              (cloudModel.contains('veo') ||
+                  cloudModel.contains('t2v') ||
+                  cloudModel.contains('video')))) {
+        items = _videoStarters;
+      } else if (mediaMode == LocalMediaMode.image) {
+        items = _imageStarters;
+      } else {
+        items = _textStarters;
+      }
 
       return Column(crossAxisAlignment: CrossAxisAlignment.center, children: [
         for (final s in items)

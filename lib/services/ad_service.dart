@@ -10,18 +10,29 @@ import 'app_log_service.dart';
 class AdService extends GetxService {
   static const _appBannerUnitId = 'ca-app-pub-3049300561479903/9833101795';
   static const _testBannerUnitId = 'ca-app-pub-3940256099942544/9214589741';
+  static const _appInterstitialUnitId = 'ca-app-pub-3049300561479903/6869182050';
+  static const _testInterstitialUnitId = 'ca-app-pub-3940256099942544/1033173712';
 
   static String get bannerUnitId =>
       kDebugMode ? _testBannerUnitId : _appBannerUnitId;
+  static String get interstitialUnitId =>
+      kDebugMode ? _testInterstitialUnitId : _appInterstitialUnitId;
 
   final canShowBanner = false.obs;
   final bannerDismissed = false.obs;
   final privacyOptionsRequired = false.obs;
 
   bool _adsSdkInitialized = false;
+  InterstitialAd? _launchInterstitial;
+  bool _loadingInterstitial = false;
 
   Future<AdService> init() async {
     if (!Platform.isAndroid) return this;
+
+    // On repeat launches UMP caches consent, so warm up MobileAds immediately
+    // if ads are already permitted — this lets the launch ad load fast inside
+    // the 5-second launch gate.
+    unawaited(_initializeAdsIfAllowed());
 
     ConsentInformation.instance.requestConsentInfoUpdate(
       ConsentRequestParameters(),
@@ -69,9 +80,69 @@ class AdService extends GetxService {
         _adsSdkInitialized = true;
       }
       canShowBanner.value = true;
+      preloadInterstitial();
     } catch (error) {
       _log('Mobile ads could not be initialized', error);
     }
+  }
+
+  void preloadInterstitial() {
+    if (!Platform.isAndroid ||
+        !canShowBanner.value ||
+        _launchInterstitial != null ||
+        _loadingInterstitial) {
+      return;
+    }
+    _loadingInterstitial = true;
+    InterstitialAd.load(
+      adUnitId: interstitialUnitId,
+      request: const AdRequest(),
+      adLoadCallback: InterstitialAdLoadCallback(
+        onAdLoaded: (ad) {
+          _loadingInterstitial = false;
+          _launchInterstitial = ad;
+        },
+        onAdFailedToLoad: (error) {
+          _loadingInterstitial = false;
+          _log('Interstitial ad failed to load', error);
+        },
+      ),
+    );
+  }
+
+  Future<void> showInterstitialIfReady() async {
+    final ad = _launchInterstitial;
+    if (ad == null) return;
+    _launchInterstitial = null;
+    final completer = Completer<void>();
+    ad.fullScreenContentCallback = FullScreenContentCallback(
+      onAdDismissedFullScreenContent: (ad) {
+        ad.dispose();
+        if (!completer.isCompleted) completer.complete();
+      },
+      onAdFailedToShowFullScreenContent: (ad, error) {
+        ad.dispose();
+        _log('Interstitial ad failed to show', error);
+        if (!completer.isCompleted) completer.complete();
+      },
+    );
+    try {
+      await ad.show();
+      await completer.future.timeout(
+        const Duration(seconds: 30),
+        onTimeout: () {},
+      );
+    } catch (error) {
+      ad.dispose();
+      _log('Interstitial show threw', error);
+    }
+  }
+
+  @override
+  void onClose() {
+    _launchInterstitial?.dispose();
+    _launchInterstitial = null;
+    super.onClose();
   }
 
   Future<void> showPrivacyOptions() async {

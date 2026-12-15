@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import '../core/constants.dart';
 import 'hive_service.dart';
 import 'app_log_service.dart';
@@ -30,6 +33,14 @@ class CloudService extends GetxService {
         return _hive.getSetting(AppConstants.keyOpenRouterKey) ?? '';
       case 'deepseek':
         return _hive.getSetting(AppConstants.keyDeepSeekKey) ?? '';
+      case 'huggingface':
+        return _hive.getSetting(AppConstants.keyHuggingFaceKey) ?? '';
+      case 'replicate':
+        return _hive.getSetting(AppConstants.keyReplicateKey) ?? '';
+      case 'fal':
+        return _hive.getSetting(AppConstants.keyFalKey) ?? '';
+      case 'deepgram':
+        return _hive.getSetting(AppConstants.keyDeepgramKey) ?? '';
       case 'custom':
         return _hive.getSetting(AppConstants.keyCustomCloudKey) ?? '';
       default:
@@ -59,11 +70,49 @@ class CloudService extends GetxService {
       case 'deepseek':
         return _hive.getSetting(AppConstants.keyDeepSeekModel) ??
             'deepseek-v4-flash';
+      case 'huggingface':
+        return _hive.getSetting(AppConstants.keyHuggingFaceModel) ??
+            'facebook/musicgen-small';
+      case 'replicate':
+        return _hive.getSetting(AppConstants.keyReplicateModel) ??
+            'wan-video/wan-2.1-t2v-480p';
+      case 'fal':
+        return _hive.getSetting(AppConstants.keyFalModel) ?? 'fal-ai/wan-t2v';
+      case 'deepgram':
+        return _hive.getSetting(AppConstants.keyDeepgramModel) ??
+            'aura-2-thalia-en';
       case 'custom':
         return _hive.getSetting(AppConstants.keyCustomCloudModel) ?? '';
       default:
         return _hive.getSetting(AppConstants.keyOpenaiModel) ?? 'gpt-5.2';
     }
+  }
+
+  bool get _isOpenAiAudioModel =>
+      _provider == 'openai' && _model.toLowerCase().startsWith('tts-');
+
+  bool get _isGoogleVideoModel =>
+      _provider == 'google' && _model.toLowerCase().contains('veo');
+
+  bool get isAudioModel {
+    final lower = _model.toLowerCase();
+    return _isOpenAiAudioModel ||
+        _provider == 'deepgram' ||
+        _provider == 'huggingface' ||
+        lower.startsWith('aura') ||
+        lower.contains('musicgen') ||
+        lower.contains('stable-audio') ||
+        lower.contains('audioldm') ||
+        lower.contains('bark');
+  }
+
+  bool get isVideoModel {
+    final lower = _model.toLowerCase();
+    return _isGoogleVideoModel ||
+        lower.contains('t2v') ||
+        lower.contains('video') ||
+        lower.contains('kling') ||
+        lower.contains('ltx-video');
   }
 
   bool get isConfigured {
@@ -76,6 +125,7 @@ class CloudService extends GetxService {
   }
 
   http.Client? _activeStreamClient;
+  bool _cancelled = false;
 
   // Without timeouts a stalled connection (captive Wi-Fi, a hung custom
   // endpoint) leaves the chat loading forever.
@@ -88,9 +138,9 @@ class CloudService extends GetxService {
           {Map<String, String>? headers, Object? body}) =>
       http.post(url, headers: headers, body: body).timeout(_responseTimeout);
 
-  /// Aborts the streaming response in progress, if any. Closing the client
-  /// drops the connection, so the provider stops generating (and billing).
+  /// Aborts the streaming response or long-running media poll in progress.
   void cancel() {
+    _cancelled = true;
     final client = _activeStreamClient;
     _activeStreamClient = null;
     client?.close();
@@ -106,11 +156,19 @@ class CloudService extends GetxService {
     int? maxTokens,
     void Function(String token)? onToken,
   }) async {
+    _cancelled = false;
     if (!isConfigured) {
-      return 'ERROR: No API key configured for $_provider. Go to Settings.';
+      return 'ERROR: No API key configured for $_providerLabel. Go to Models → Cloud to add your key.';
     }
 
     try {
+      if (_isOpenAiAudioModel) {
+        return await _sendOpenAiSpeech(messages);
+      }
+      if (_isGoogleVideoModel) {
+        return await _sendGoogleVeo(messages);
+      }
+
       if (onToken != null && _supportsStreaming) {
         return await _streamOpenAICompatible(
           endpoint: _openAICompatibleEndpoint,
@@ -144,6 +202,14 @@ class CloudService extends GetxService {
         case 'deepseek':
           return await _sendDeepSeek(
               messages, imageBase64, temperature, maxTokens);
+        case 'huggingface':
+          return await _sendHuggingFace(messages);
+        case 'replicate':
+          return await _sendReplicate(messages);
+        case 'fal':
+          return await _sendFal(messages);
+        case 'deepgram':
+          return await _sendDeepgram(messages);
         case 'custom':
           return await _sendCustomOpenAICompatible(
               messages, imageBase64, temperature, maxTokens);
@@ -162,12 +228,13 @@ class CloudService extends GetxService {
   }
 
   bool get _supportsStreaming =>
-      _provider == 'openai' ||
-      _provider == 'nvidia' ||
-      _provider == 'openrouter' ||
-      _provider == 'deepseek' ||
-      _provider == 'custom' ||
-      _provider == 'kimi';
+      !_isOpenAiAudioModel &&
+      (_provider == 'openai' ||
+          _provider == 'nvidia' ||
+          _provider == 'openrouter' ||
+          _provider == 'deepseek' ||
+          _provider == 'custom' ||
+          _provider == 'kimi');
 
   String get _openAICompatibleEndpoint {
     switch (_provider) {
@@ -198,6 +265,20 @@ class CloudService extends GetxService {
         return 'OpenRouter';
       case 'deepseek':
         return 'DeepSeek';
+      case 'google':
+        return 'Google Gemini';
+      case 'anthropic':
+        return 'Anthropic';
+      case 'stability':
+        return 'Stability AI';
+      case 'huggingface':
+        return 'Hugging Face';
+      case 'replicate':
+        return 'Replicate';
+      case 'fal':
+        return 'fal.ai';
+      case 'deepgram':
+        return 'Deepgram';
       case 'custom':
         return _hive.getSetting(AppConstants.keyCustomCloudName) ??
             'Custom API';
@@ -748,5 +829,404 @@ class CloudService extends GetxService {
     }
 
     return 'ERROR: No image generated.';
+  }
+
+  // ─── Cloud Audio & Video Generation ─────────────
+
+  String _latestUserPrompt(List<Map<String, String>> messages) {
+    final userMessages = messages.where((m) => m['role'] == 'user').toList();
+    return userMessages.isEmpty ? '' : (userMessages.last['content'] ?? '').trim();
+  }
+
+  Future<String> _saveGeneratedMedia(
+    Uint8List bytes, {
+    required String prefix,
+    required String ext,
+  }) async {
+    final docsDir = await getApplicationDocumentsDirectory();
+    final mediaDir = Directory('${docsDir.path}/generated_media');
+    if (!await mediaDir.exists()) {
+      await mediaDir.create(recursive: true);
+    }
+    final path =
+        '${mediaDir.path}/${prefix}_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await File(path).writeAsBytes(bytes, flush: true);
+    return path;
+  }
+
+  Future<String> _sendOpenAiSpeech(List<Map<String, String>> messages) async {
+    final prompt = _latestUserPrompt(messages);
+    if (prompt.isEmpty) {
+      return 'ERROR: Enter text to synthesize into speech.';
+    }
+
+    final response = await _post(
+      Uri.parse('https://api.openai.com/v1/audio/speech'),
+      headers: {
+        'Authorization': 'Bearer $_apiKey',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'model': _model,
+        'input': prompt,
+        'voice': 'alloy',
+        'response_format': 'mp3',
+      }),
+    );
+
+    if (response.statusCode != 200) {
+      return 'ERROR: OpenAI Speech returned ${response.statusCode} — ${response.body}';
+    }
+
+    final path = await _saveGeneratedMedia(
+      response.bodyBytes,
+      prefix: 'speech',
+      ext: 'mp3',
+    );
+    return '[AUDIO_FILE]$path';
+  }
+
+  Future<String> _sendDeepgram(List<Map<String, String>> messages) async {
+    final prompt = _latestUserPrompt(messages);
+    if (prompt.isEmpty) {
+      return 'ERROR: Enter text to synthesize with Deepgram Aura.';
+    }
+
+    final voiceModel = _model.trim().isEmpty ? 'aura-2-thalia-en' : _model.trim();
+    final uri = Uri.parse(AppConstants.deepgramSpeakEndpoint)
+        .replace(queryParameters: {'model': voiceModel});
+
+    final response = await _post(
+      uri,
+      headers: {
+        'Authorization': 'Token $_apiKey',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'text': prompt}),
+    );
+
+    if (response.statusCode != 200) {
+      return 'ERROR: Deepgram returned ${response.statusCode} — ${response.body}';
+    }
+
+    final path = await _saveGeneratedMedia(
+      response.bodyBytes,
+      prefix: 'deepgram_audio',
+      ext: 'mp3',
+    );
+    return '[AUDIO_FILE]$path';
+  }
+
+  Future<String> _sendHuggingFace(List<Map<String, String>> messages) async {
+    final prompt = _latestUserPrompt(messages);
+    if (prompt.isEmpty) {
+      return 'ERROR: Enter a prompt for Hugging Face generation.';
+    }
+
+    final url = Uri.parse('${AppConstants.huggingFaceEndpoint}/$_model');
+    http.Response response = await _post(
+      url,
+      headers: {
+        'Authorization': 'Bearer $_apiKey',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'inputs': prompt}),
+    );
+
+    // Cold serverless models often respond 503 with estimated_time — retry once.
+    if (response.statusCode == 503 && !_cancelled) {
+      await Future.delayed(const Duration(seconds: 6));
+      if (_cancelled) return 'Generation stopped.';
+      response = await _post(
+        url,
+        headers: {
+          'Authorization': 'Bearer $_apiKey',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'inputs': prompt}),
+      );
+    }
+
+    if (response.statusCode != 200) {
+      return 'ERROR: Hugging Face returned ${response.statusCode} — ${response.body}';
+    }
+
+    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+    if (contentType.contains('video')) {
+      final path = await _saveGeneratedMedia(
+        response.bodyBytes,
+        prefix: 'hf_video',
+        ext: 'mp4',
+      );
+      return '[VIDEO_FILE]$path';
+    }
+
+    final ext = contentType.contains('mpeg') || contentType.contains('mp3')
+        ? 'mp3'
+        : contentType.contains('wav')
+            ? 'wav'
+            : contentType.contains('ogg')
+                ? 'ogg'
+                : 'flac';
+    final path = await _saveGeneratedMedia(
+      response.bodyBytes,
+      prefix: 'hf_audio',
+      ext: ext,
+    );
+    return '[AUDIO_FILE]$path';
+  }
+
+  Map<String, dynamic>? _asMap(Object? value) =>
+      value is Map ? Map<String, dynamic>.from(value) : null;
+
+  Future<String> _sendGoogleVeo(List<Map<String, String>> messages) async {
+    final prompt = _latestUserPrompt(messages);
+    if (prompt.isEmpty) {
+      return 'ERROR: Enter a video prompt for Google Veo.';
+    }
+
+    final startUrl = Uri.parse(
+        '${AppConstants.googleEndpoint}/$_model:predictLongRunning');
+    final startResp = await _post(
+      startUrl,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': _apiKey,
+      },
+      body: jsonEncode({
+        'instances': [
+          {'prompt': prompt},
+        ],
+        'parameters': {
+          'aspectRatio': '16:9',
+          'personGeneration': 'allow_adult',
+        },
+      }),
+    );
+
+    if (startResp.statusCode != 200) {
+      return 'ERROR: Google Veo returned ${startResp.statusCode} — ${startResp.body}';
+    }
+
+    final startData = jsonDecode(startResp.body);
+    final opName = startData['name']?.toString();
+    if (opName == null || opName.isEmpty) {
+      return 'ERROR: Google Veo did not return an operation ID.';
+    }
+
+    final pollUrl = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/$opName');
+
+    for (var attempt = 0; attempt < 48; attempt++) {
+      if (_cancelled) return 'Generation stopped.';
+      await Future.delayed(const Duration(seconds: 5));
+      if (_cancelled) return 'Generation stopped.';
+
+      final pollResp = await http.get(
+        pollUrl,
+        headers: {'x-goog-api-key': _apiKey},
+      ).timeout(_connectTimeout);
+      if (pollResp.statusCode != 200) {
+        return 'ERROR: Google Veo polling failed (${pollResp.statusCode}) — ${pollResp.body}';
+      }
+      final pollData = jsonDecode(pollResp.body);
+      if (pollData['done'] == true) {
+        if (pollData['error'] != null) {
+          return 'ERROR: Google Veo failed — ${pollData['error']}';
+        }
+        final responseMap = _asMap(pollData['response']);
+        final genVideoResp = _asMap(responseMap?['generateVideoResponse']);
+        final samples = genVideoResp?['generatedSamples'] as List?;
+        final firstSample =
+            samples != null && samples.isNotEmpty ? _asMap(samples.first) : null;
+        final videoMap = _asMap(firstSample?['video']);
+        final uriStr = videoMap?['uri']?.toString();
+        if (uriStr == null || uriStr.isEmpty) {
+          return 'ERROR: Google Veo finished without a video URL.';
+        }
+        final videoResp = await http.get(
+          Uri.parse(uriStr),
+          headers: {'x-goog-api-key': _apiKey},
+        ).timeout(_responseTimeout);
+        if (videoResp.statusCode != 200) {
+          return 'ERROR: Failed to download Veo video (${videoResp.statusCode}).';
+        }
+        final path = await _saveGeneratedMedia(
+          videoResp.bodyBytes,
+          prefix: 'veo_video',
+          ext: 'mp4',
+        );
+        return '[VIDEO_FILE]$path';
+      }
+    }
+
+    return 'ERROR: Google Veo video generation timed out after 4 minutes.';
+  }
+
+  Future<String> _sendReplicate(List<Map<String, String>> messages) async {
+    final prompt = _latestUserPrompt(messages);
+    if (prompt.isEmpty) {
+      return 'ERROR: Enter a prompt for Replicate.';
+    }
+
+    final url =
+        Uri.parse('${AppConstants.replicateEndpoint}/models/$_model/predictions');
+    final startResp = await _post(
+      url,
+      headers: {
+        'Authorization': 'Bearer $_apiKey',
+        'Content-Type': 'application/json',
+        'Prefer': 'wait=60',
+      },
+      body: jsonEncode({
+        'input': {'prompt': prompt},
+      }),
+    );
+
+    if (startResp.statusCode != 200 && startResp.statusCode != 201) {
+      return 'ERROR: Replicate returned ${startResp.statusCode} — ${startResp.body}';
+    }
+
+    var prediction = jsonDecode(startResp.body) as Map<String, dynamic>;
+    var status = prediction['status']?.toString() ?? '';
+    final pollUrlStr = _asMap(prediction['urls'])?['get']?.toString();
+
+    for (var attempt = 0;
+        attempt < 48 && status != 'succeeded' && status != 'failed' && status != 'canceled';
+        attempt++) {
+      if (_cancelled) return 'Generation stopped.';
+      if (pollUrlStr == null || pollUrlStr.isEmpty) break;
+      await Future.delayed(const Duration(seconds: 4));
+      if (_cancelled) return 'Generation stopped.';
+      final pollResp = await http.get(
+        Uri.parse(pollUrlStr),
+        headers: {'Authorization': 'Bearer $_apiKey'},
+      ).timeout(_connectTimeout);
+      if (pollResp.statusCode != 200) break;
+      prediction = jsonDecode(pollResp.body) as Map<String, dynamic>;
+      status = prediction['status']?.toString() ?? '';
+    }
+
+    if (status != 'succeeded') {
+      final err = prediction['error'] ?? status;
+      return 'ERROR: Replicate generation did not succeed ($err).';
+    }
+
+    final output = prediction['output'];
+    String? outputUrl;
+    if (output is String) {
+      outputUrl = output;
+    } else if (output is List && output.isNotEmpty) {
+      outputUrl = output.first?.toString();
+    }
+    if (outputUrl == null || outputUrl.isEmpty) {
+      return 'ERROR: Replicate returned no downloadable output URL.';
+    }
+
+    return _downloadCloudMediaUrl(outputUrl, defaultVideo: isVideoModel);
+  }
+
+  Future<String> _sendFal(List<Map<String, String>> messages) async {
+    final prompt = _latestUserPrompt(messages);
+    if (prompt.isEmpty) {
+      return 'ERROR: Enter a prompt for fal.ai.';
+    }
+
+    final submitResp = await _post(
+      Uri.parse('${AppConstants.falQueueEndpoint}/$_model'),
+      headers: {
+        'Authorization': 'Key $_apiKey',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'prompt': prompt}),
+    );
+
+    if (submitResp.statusCode != 200 && submitResp.statusCode != 201) {
+      return 'ERROR: fal.ai returned ${submitResp.statusCode} — ${submitResp.body}';
+    }
+
+    final submitData = jsonDecode(submitResp.body) as Map<String, dynamic>;
+    final statusUrl = submitData['status_url']?.toString();
+    final responseUrl = submitData['response_url']?.toString();
+
+    if (statusUrl != null && statusUrl.isNotEmpty) {
+      for (var attempt = 0; attempt < 60; attempt++) {
+        if (_cancelled) return 'Generation stopped.';
+        await Future.delayed(const Duration(seconds: 4));
+        if (_cancelled) return 'Generation stopped.';
+        final statusResp = await http.get(
+          Uri.parse(statusUrl),
+          headers: {'Authorization': 'Key $_apiKey'},
+        ).timeout(_connectTimeout);
+        if (statusResp.statusCode != 200) continue;
+        final statusJson = jsonDecode(statusResp.body);
+        final status = statusJson['status']?.toString() ?? '';
+        if (status == 'COMPLETED') break;
+        if (status == 'FAILED') {
+          return 'ERROR: fal.ai job failed — ${statusResp.body}';
+        }
+      }
+    }
+
+    Map<String, dynamic> finalJson = submitData;
+    if (responseUrl != null && responseUrl.isNotEmpty) {
+      final resResp = await http.get(
+        Uri.parse(responseUrl),
+        headers: {'Authorization': 'Key $_apiKey'},
+      ).timeout(_responseTimeout);
+      if (resResp.statusCode != 200) {
+        return 'ERROR: fal.ai result fetch failed (${resResp.statusCode}) — ${resResp.body}';
+      }
+      finalJson = jsonDecode(resResp.body) as Map<String, dynamic>;
+    }
+
+    final videoUrl = _asMap(finalJson['video'])?['url']?.toString();
+    if (videoUrl != null && videoUrl.isNotEmpty) {
+      return _downloadCloudMediaUrl(videoUrl, defaultVideo: true);
+    }
+    final audioUrl = _asMap(finalJson['audio_file'])?['url']?.toString() ??
+        _asMap(finalJson['audio'])?['url']?.toString();
+    if (audioUrl != null && audioUrl.isNotEmpty) {
+      return _downloadCloudMediaUrl(audioUrl, defaultVideo: false);
+    }
+
+    return 'ERROR: fal.ai finished without a video or audio URL.';
+  }
+
+  Future<String> _downloadCloudMediaUrl(
+    String url, {
+    required bool defaultVideo,
+  }) async {
+    final resp = await http.get(Uri.parse(url)).timeout(_responseTimeout);
+    if (resp.statusCode != 200) {
+      return 'ERROR: Failed to download generated media (${resp.statusCode}).';
+    }
+    final lowerUrl = url.toLowerCase();
+    final contentType = (resp.headers['content-type'] ?? '').toLowerCase();
+    final isVideo = contentType.contains('video') ||
+        lowerUrl.contains('.mp4') ||
+        lowerUrl.contains('.webm') ||
+        (defaultVideo && !contentType.contains('audio'));
+    if (isVideo) {
+      final path = await _saveGeneratedMedia(
+        resp.bodyBytes,
+        prefix: 'cloud_video',
+        ext: 'mp4',
+      );
+      return '[VIDEO_FILE]$path';
+    }
+    final ext = lowerUrl.contains('.mp3') || contentType.contains('mpeg')
+        ? 'mp3'
+        : lowerUrl.contains('.flac')
+            ? 'flac'
+            : lowerUrl.contains('.ogg')
+                ? 'ogg'
+                : 'wav';
+    final path = await _saveGeneratedMedia(
+      resp.bodyBytes,
+      prefix: 'cloud_audio',
+      ext: ext,
+    );
+    return '[AUDIO_FILE]$path';
   }
 }

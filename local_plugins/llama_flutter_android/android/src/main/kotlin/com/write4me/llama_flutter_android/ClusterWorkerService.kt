@@ -106,7 +106,7 @@ class ClusterWorkerService : Service() {
             writeStatus("running")
             startStatusLoop()
             val error = ClusterNative.nativeServe(
-                applicationInfo.nativeLibraryDir,
+                ClusterNative.nativeBackendSearchPaths(this),
                 "0.0.0.0:$port",
                 cacheDir.absolutePath,
                 threads.toLong()

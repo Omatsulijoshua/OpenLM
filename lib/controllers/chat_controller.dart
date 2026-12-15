@@ -81,12 +81,13 @@ class ChatController extends GetxController {
   final isStreaming = false.obs;
   final streamingAttachmentType = Rxn<String>();
 
-  // Image generation progress (lightweight, replaces text-heavy updates)
+  // Media generation progress (lightweight, replaces text-heavy updates)
   final imageGenStep = 0.obs;
   final imageGenTotal = 0.obs;
   final imageGenEstimatedSecs = 0.obs;
   final imageGenStartTime = Rxn<DateTime>();
   final imageGenDecoding = false.obs;
+  final mediaGenStage = ''.obs;
 
   // Speech-to-text
   final isListening = false.obs;
@@ -735,6 +736,7 @@ class ChatController extends GetxController {
           'local';
 
       String rawResponse;
+      String? localMediaPreviewBase64;
       ChatMessage? sharedResponse;
 
       // Build conversation history
@@ -757,10 +759,10 @@ class ChatController extends GetxController {
         final localImage = Get.find<LocalImageService>();
 
         if (localImage.isModelLoaded.value) {
-          // Local image generation
           final settings = Get.find<SettingsController>();
           final imageNotifications =
               Get.find<ImageGenerationNotificationService>();
+          final mode = localImage.activeMediaMode.value;
           final steps = _hive.getSetting<int>(AppConstants.keyImageSteps,
                   defaultValue: AppConstants.defaultImageSteps) ??
               AppConstants.defaultImageSteps;
@@ -773,76 +775,131 @@ class ChatController extends GetxController {
                   .split(' ')
                   .first
                   .toUpperCase();
+          final plannedSteps = switch (mode) {
+            LocalMediaMode.audio => steps.clamp(10, 20),
+            LocalMediaMode.video => steps.clamp(2, 6) * 4,
+            LocalMediaMode.image => steps,
+          };
           imageGenStep.value = 0;
-          imageGenTotal.value = steps;
+          imageGenTotal.value = plannedSteps;
           imageGenEstimatedSecs.value = 0;
           imageGenStartTime.value = DateTime.now();
           imageGenDecoding.value = false;
+          mediaGenStage.value = switch (mode) {
+            LocalMediaMode.audio => 'Composing audio spectrogram…',
+            LocalMediaMode.video => 'Rendering motion frames…',
+            LocalMediaMode.image => 'Generating image…',
+          };
           await imageNotifications.start(
             modelName: localImage.loadedModelName.value,
             backend: backendLabel,
-            steps: steps,
+            steps: plannedSteps,
             sizeLabel: sizeLabel,
           );
-          print('[ChatController] Starting image generation for: $text');
-          final pngBytes = await localImage.generateImage(
-            prompt: text,
-            onProgress: (step, total) {
-              if (generationId != _generationSerial) return;
-              print(
-                  '[ChatController] Progress callback: step=$step, total=$total');
-              imageGenStep.value = step;
-              imageGenTotal.value = total;
-              if (step >= total && total > 0) {
-                imageGenDecoding.value = true;
-                print(
-                    '[ChatController] Sampling complete, VAE decode in progress');
-                imageNotifications.decoding();
-              }
-              if (step > 0 && total > 0 && step < total) {
-                final start = imageGenStartTime.value;
-                if (start != null) {
-                  final elapsed =
-                      DateTime.now().difference(start).inMilliseconds;
-                  final avgMsPerStep = elapsed / step;
-                  final remainingSteps = total - step;
-                  imageGenEstimatedSecs.value =
-                      (avgMsPerStep * remainingSteps / 1000).ceil();
-                }
-              }
-              imageNotifications.update(
-                step: step,
-                total: total,
-                etaSeconds: imageGenEstimatedSecs.value,
-                elapsedSeconds: imageGenStartTime.value == null
-                    ? 0
-                    : DateTime.now()
-                        .difference(imageGenStartTime.value!)
-                        .inSeconds,
-              );
-              _scrollToBottom();
-            },
-          );
-          // Calculate total generation time
-          final genDurationMs = imageGenStartTime.value != null
-              ? DateTime.now()
-                  .difference(imageGenStartTime.value!)
-                  .inMilliseconds
-              : null;
-          print(
-              '[ChatController] generateImage returned, bytes=${pngBytes?.length}, duration=${genDurationMs}ms');
 
-          // A stopped job must not post a completed/failed notification.
-          if (generationId != _generationSerial) return;
-          if (pngBytes != null) {
-            await imageNotifications.complete(durationMs: genDurationMs ?? 0);
-            rawResponse = '[IMAGE_BASE64]${base64Encode(pngBytes)}';
+          void reportProgress(int step, int total, [String? stage]) {
+            if (generationId != _generationSerial) return;
+            imageGenStep.value = step;
+            imageGenTotal.value = total;
+            if (stage != null && stage.isNotEmpty) {
+              mediaGenStage.value = stage;
+            }
+            if (step >= total && total > 0) {
+              imageGenDecoding.value = true;
+              imageNotifications.decoding();
+            }
+            if (step > 0 && total > 0 && step < total) {
+              final start = imageGenStartTime.value;
+              if (start != null) {
+                final elapsed =
+                    DateTime.now().difference(start).inMilliseconds;
+                final avgMsPerStep = elapsed / step;
+                final remainingSteps = total - step;
+                imageGenEstimatedSecs.value =
+                    (avgMsPerStep * remainingSteps / 1000).ceil();
+              }
+            }
+            imageNotifications.update(
+              step: step,
+              total: total,
+              etaSeconds: imageGenEstimatedSecs.value,
+              elapsedSeconds: imageGenStartTime.value == null
+                  ? 0
+                  : DateTime.now()
+                      .difference(imageGenStartTime.value!)
+                      .inSeconds,
+            );
+            _scrollToBottom();
+          }
+
+          if (mode == LocalMediaMode.audio) {
+            final audioResult = await localImage.generateAudio(
+              prompt: text,
+              onProgress: (step, total, stage) =>
+                  reportProgress(step, total, stage),
+            );
+            final genDurationMs = imageGenStartTime.value != null
+                ? DateTime.now()
+                    .difference(imageGenStartTime.value!)
+                    .inMilliseconds
+                : 0;
+            if (generationId != _generationSerial) return;
+            if (audioResult != null) {
+              await imageNotifications.complete(durationMs: genDurationMs);
+              localMediaPreviewBase64 =
+                  base64Encode(audioResult.spectrogramPngBytes);
+              rawResponse = '[AUDIO_FILE]${audioResult.wavPath}';
+            } else {
+              await imageNotifications.failed();
+              final reason = localImage.lastFailureReason;
+              rawResponse = reason != null
+                  ? '⏳ $reason'
+                  : '❌ Local audio generation failed.';
+            }
+          } else if (mode == LocalMediaMode.video) {
+            final videoResult = await localImage.generateVideoClip(
+              prompt: text,
+              onProgress: (step, total, stage) =>
+                  reportProgress(step, total, stage),
+            );
+            final genDurationMs = imageGenStartTime.value != null
+                ? DateTime.now()
+                    .difference(imageGenStartTime.value!)
+                    .inMilliseconds
+                : 0;
+            if (generationId != _generationSerial) return;
+            if (videoResult != null) {
+              await imageNotifications.complete(durationMs: genDurationMs);
+              localMediaPreviewBase64 = base64Encode(videoResult.gifBytes);
+              rawResponse = '[VIDEO_GIF]${videoResult.gifPath}';
+            } else {
+              await imageNotifications.failed();
+              final reason = localImage.lastFailureReason;
+              rawResponse = reason != null
+                  ? '⏳ $reason'
+                  : '❌ Local video clip generation failed.';
+            }
           } else {
-            await imageNotifications.failed();
-            final reason = localImage.lastFailureReason;
-            rawResponse = reason != null
-                ? '⏳ $reason'
-                : '❌ Local image generation failed.';
+            final pngBytes = await localImage.generateImage(
+              prompt: text,
+              onProgress: (step, total) => reportProgress(step, total),
+            );
+            final genDurationMs = imageGenStartTime.value != null
+                ? DateTime.now()
+                    .difference(imageGenStartTime.value!)
+                    .inMilliseconds
+                : 0;
+            if (generationId != _generationSerial) return;
+            if (pngBytes != null) {
+              await imageNotifications.complete(durationMs: genDurationMs);
+              rawResponse = '[IMAGE_BASE64]${base64Encode(pngBytes)}';
+            } else {
+              await imageNotifications.failed();
+              final reason = localImage.lastFailureReason;
+              rawResponse = reason != null
+                  ? '⏳ $reason'
+                  : '❌ Local image generation failed.';
+            }
           }
         } else {
           final inference = Get.find<InferenceService>();
@@ -903,14 +960,33 @@ class ChatController extends GetxController {
       imageGenStep.value = 0;
       imageGenTotal.value = 0;
       imageGenDecoding.value = false;
+      mediaGenStage.value = '';
 
       String? outImageBase64;
+      String? outAudioPath;
+      String? outVideoPath;
+      String? outMediaType;
+
       if (rawResponse.startsWith('[IMAGE_BASE64]')) {
         outImageBase64 = rawResponse.substring('[IMAGE_BASE64]'.length);
         rawResponse = 'Here is your generated image:';
+      } else if (rawResponse.startsWith('[AUDIO_FILE]')) {
+        outAudioPath = rawResponse.substring('[AUDIO_FILE]'.length);
+        outImageBase64 = localMediaPreviewBase64;
+        outMediaType = 'audio';
+        rawResponse = 'Generated audio track';
+      } else if (rawResponse.startsWith('[VIDEO_GIF]')) {
+        outVideoPath = rawResponse.substring('[VIDEO_GIF]'.length);
+        outImageBase64 = localMediaPreviewBase64;
+        outMediaType = 'video_gif';
+        rawResponse = 'Generated offline motion clip';
+      } else if (rawResponse.startsWith('[VIDEO_FILE]')) {
+        outVideoPath = rawResponse.substring('[VIDEO_FILE]'.length);
+        outMediaType = 'video_mp4';
+        rawResponse = 'Generated HD video';
       }
 
-      // Calculate total generation time for image gen
+      // Calculate total generation time for image/audio/video gen
       final genDurationMs = imageGenStartTime.value != null
           ? DateTime.now().difference(imageGenStartTime.value!).inMilliseconds
           : null;
@@ -922,6 +998,9 @@ class ChatController extends GetxController {
         role: 'assistant',
         content: rawResponse,
         imageBase64: outImageBase64,
+        audioPath: outAudioPath,
+        videoPath: outVideoPath,
+        mediaType: outMediaType,
         tokensPerSec: tps,
         thoughtDurationSeconds: thoughtDurationSeconds,
         imageGenDurationMs: genDurationMs,
@@ -991,6 +1070,7 @@ class ChatController extends GetxController {
     imageGenEstimatedSecs.value = 0;
     imageGenStartTime.value = null;
     imageGenDecoding.value = false;
+    mediaGenStage.value = '';
     _batchCancelled = true;
     unawaited(Get.find<InferenceService>().stopGeneration());
     Get.find<LocalImageService>().cancelGeneration();

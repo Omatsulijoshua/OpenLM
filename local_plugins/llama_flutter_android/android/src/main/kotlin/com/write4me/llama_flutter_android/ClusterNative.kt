@@ -1,5 +1,7 @@
 package com.write4me.llama_flutter_android
 
+import android.content.Context
+import android.os.Build
 import java.io.File
 
 /** JNI entry points for the phone cluster (llama.cpp's RPC backend). */
@@ -31,6 +33,30 @@ object ClusterNative {
 
     /** Memory read speed in GB/s; ranks phones by how fast they generate. */
     external fun nativeMemBandwidth(threads: Int): Double
+
+    /**
+     * Colon-separated native library search paths: extracted `nativeLibraryDir`
+     * followed by `<apk>!/lib/<abi>` entries for Play Store split APKs where
+     * `extractNativeLibs=false` (Android 15 16 KB page alignment).
+     */
+    fun nativeBackendSearchPaths(context: Context): String {
+        val paths = LinkedHashSet<String>()
+        val info = context.applicationInfo
+        if (!info.nativeLibraryDir.isNullOrBlank()) {
+            paths.add(info.nativeLibraryDir)
+        }
+        val abis = Build.SUPPORTED_ABIS?.filter { it.isNotBlank() } ?: emptyList()
+        val apks = buildList {
+            if (!info.sourceDir.isNullOrBlank()) add(info.sourceDir)
+            info.splitSourceDirs?.filter { it.isNotBlank() }?.let { addAll(it) }
+        }
+        for (apk in apks) {
+            for (abi in abis) {
+                paths.add("$apk!/lib/$abi")
+            }
+        }
+        return paths.joinToString(":")
+    }
 
     /**
      * Fast cores this process may run on. A foreground service only gets

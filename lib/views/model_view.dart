@@ -119,6 +119,8 @@ class ModelView extends GetView<ModelController> {
     final labels = [
       ('general', 'Chat'),
       ('image', 'Image'),
+      ('audio', 'Audio'),
+      ('video', 'Video'),
       ('uncensored', 'Uncensored'),
       ('vision', 'Vision'),
       if (ModelController.supportsAppleNpu) ('npu', 'Apple NPU'),
@@ -225,9 +227,18 @@ class ModelView extends GetView<ModelController> {
       final IconData icon;
       if (localImage.isModelLoaded.value) {
         name = localImage.loadedModelName.value;
+        final modeLabel = switch (localImage.activeMediaMode.value) {
+          LocalMediaMode.audio => 'Music / Audio generation',
+          LocalMediaMode.video => 'Video clip generation',
+          LocalMediaMode.image => 'Image generation',
+        };
         meta =
-            'Loaded · Image generation · ${localImage.isUsingGpu.value ? 'GPU accelerated' : 'CPU'}';
-        icon = Icons.image_outlined;
+            'Loaded · $modeLabel · ${localImage.isUsingGpu.value ? 'GPU accelerated' : 'CPU'}';
+        icon = switch (localImage.activeMediaMode.value) {
+          LocalMediaMode.audio => Icons.music_note_rounded,
+          LocalMediaMode.video => Icons.videocam_outlined,
+          LocalMediaMode.image => Icons.image_outlined,
+        };
       } else if (inference.isModelLoaded.value) {
         name = inference.loadedModelName.value;
         final gpu = inference.gpuName.value;
@@ -807,6 +818,7 @@ class ModelView extends GetView<ModelController> {
     CloudModelController cloud,
     CloudProviderInfo provider, {
     bool openModelsAfterSave = false,
+    VoidCallback? onSaved,
   }) {
     final keyController = cloud.apiKeyControllerFor(provider.id);
     final obscureKey = true.obs;
@@ -883,6 +895,7 @@ class ModelView extends GetView<ModelController> {
                           }
                           if (!ctx.mounted) return;
                           nav.pop();
+                          onSaved?.call();
                           if (openModelsAfterSave && context.mounted) {
                             _showModelSelectSheet(context, cloud, provider);
                           }
@@ -1403,6 +1416,12 @@ class ModelView extends GetView<ModelController> {
         const AppTag('Vision', icon: Icons.visibility_outlined),
       if (controller.isImageModel(model))
         const AppTag('Image', icon: Icons.image_outlined),
+      if (controller.isAudioModel(model))
+        const AppTag('Audio', icon: Icons.music_note_rounded),
+      if (controller.isVideoModel(model))
+        const AppTag('Video', icon: Icons.videocam_outlined),
+      if (model.isCloudCatalogModel)
+        const AppTag('Cloud API', icon: Icons.cloud_outlined),
       if (controller.isNpuModel(model)) const AppTag('NPU'),
       if (controller.isUncensoredModel(model)) const AppTag('Uncensored'),
       if (model.isImported) const AppTag('Imported'),
@@ -1492,6 +1511,9 @@ class ModelView extends GetView<ModelController> {
 
   Widget _buildModelCard(BuildContext context, AiModel model,
       {bool library = false}) {
+    if (model.isCloudCatalogModel) {
+      return _buildCloudCatalogModelCard(context, model);
+    }
     return Obx(() {
       final t = AppTokens.of(context);
       final actualFilename = model.filename.toLowerCase().endsWith('.zip')
@@ -1646,6 +1668,8 @@ class ModelView extends GetView<ModelController> {
                     _ModelAvatar(
                         name: name,
                         image: controller.isImageModel(model),
+                        audio: controller.isAudioModel(model),
+                        video: controller.isVideoModel(model),
                         loaded: isActive),
                     const SizedBox(width: 12),
                     Expanded(
@@ -1719,13 +1743,23 @@ class ModelView extends GetView<ModelController> {
         .toList();
     if (models.isEmpty) return [_buildEmptyLibrary(context)];
     final t = AppTokens.of(context);
+    final audio = models.where(controller.isAudioModel).toList();
+    final video = models.where(controller.isVideoModel).toList();
     final image = models.where(controller.isImageModel).toList();
     final vision = models
-        .where(
-            (m) => !controller.isImageModel(m) && controller.isVisionModel(m))
+        .where((m) =>
+            !controller.isImageModel(m) &&
+            !controller.isAudioModel(m) &&
+            !controller.isVideoModel(m) &&
+            controller.isVisionModel(m))
         .toList();
-    final chat =
-        models.where((m) => !image.contains(m) && !vision.contains(m)).toList();
+    final chat = models
+        .where((m) =>
+            !image.contains(m) &&
+            !audio.contains(m) &&
+            !video.contains(m) &&
+            !vision.contains(m))
+        .toList();
     var first = true;
     List<Widget> group(String title, List<AiModel> list) {
       if (list.isEmpty) return const [];
@@ -1753,7 +1787,146 @@ class ModelView extends GetView<ModelController> {
       ...group('Chat', chat),
       ...group('Vision', vision),
       ...group('Image', image),
+      ...group('Audio', audio),
+      ...group('Video', video),
     ];
+  }
+
+  Widget _buildCloudCatalogModelCard(BuildContext context, AiModel model) {
+    final cloud = Get.find<CloudModelController>();
+    final settings = Get.find<SettingsController>();
+    return Obx(() {
+      final t = AppTokens.of(context);
+      final providerId = model.cloudProvider;
+      final cloudModelId = model.cloudModelId;
+      final provider =
+          cloud.providers.firstWhereOrNull((p) => p.id == providerId);
+      final hasKey = cloud.canSelectModel(providerId);
+      final isActive = settings.inferenceMode.value == 'cloud' &&
+          cloud.activeProvider == providerId &&
+          cloud.activeModelFor(providerId) == cloudModelId;
+
+      Future<void> activateCloudModel() async {
+        if (!hasKey) {
+          if (provider != null) {
+            _showProviderKeyDialog(
+              context,
+              cloud,
+              provider,
+              openModelsAfterSave: false,
+              onSaved: () => cloud.selectModel(providerId, cloudModelId),
+            );
+          }
+          return;
+        }
+        await cloud.selectModel(providerId, cloudModelId);
+      }
+
+      final Widget action = isActive
+          ? AppTag('Active', color: t.accent)
+          : _SoftButton(
+              label: hasKey ? 'Use' : 'Add key',
+              onPressed: activateCloudModel,
+            );
+
+      final providerName = provider?.name ?? providerId;
+      final subtitle = 'Cloud · $providerName';
+
+      void openDetails() {
+        showAppSheet<void>(
+          context,
+          title: model.name,
+          subtitle: '$subtitle · $cloudModelId',
+          builder: (ctx) {
+            final sheetTokens = AppTokens.of(ctx);
+            final tags = _buildModelTags(ctx, model);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (model.description.trim().isNotEmpty)
+                  Text(model.description,
+                      style:
+                          sheetTokens.body.copyWith(color: sheetTokens.muted)),
+                if (tags.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Wrap(spacing: 6, runSpacing: 6, children: tags),
+                ],
+                const SizedBox(height: 18),
+                PrimaryButton(
+                  label: hasKey
+                      ? (isActive ? 'Currently active' : 'Use in Chat')
+                      : 'Add $providerName API key',
+                  icon: hasKey
+                      ? Icons.bolt_rounded
+                      : Icons.key_outlined,
+                  onPressed: isActive
+                      ? null
+                      : () {
+                          Navigator.pop(ctx);
+                          activateCloudModel();
+                        },
+                ),
+              ],
+            );
+          },
+        );
+      }
+
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: openDetails,
+          splashFactory: NoSplash.splashFactory,
+          highlightColor: Colors.transparent,
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Row(
+              children: [
+                _ModelAvatar(
+                  name: model.name,
+                  audio: controller.isAudioModel(model),
+                  video: controller.isVideoModel(model),
+                  loaded: isActive,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        model.name,
+                        style: t.body.copyWith(fontWeight: FontWeight.w500),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 3),
+                      Text.rich(
+                        TextSpan(children: [
+                          TextSpan(
+                            text: 'Cloud',
+                            style: TextStyle(
+                              color: t.accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          TextSpan(text: ' · $providerName'),
+                        ]),
+                        style: t.small,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                action,
+              ],
+            ),
+          ),
+        ),
+      );
+    });
   }
 
   /// Browse: the catalogue for the selected type, recommended pick first.
@@ -1784,13 +1957,22 @@ class ModelView extends GetView<ModelController> {
     'vision': 'Understands photos',
     'uncensored': 'No filters',
     'image': 'Creates images',
+    'audio': 'Creates music',
+    'video': 'Creates clips',
   };
 
   /// Horizontal row of the recommended pick for each type.
   Widget _buildFeatured(BuildContext context) {
     final t = AppTokens.of(context);
     final picks = <AiModel>[];
-    for (final type in ['general', 'vision', 'uncensored', 'image']) {
+    for (final type in [
+      'general',
+      'image',
+      'audio',
+      'video',
+      'vision',
+      'uncensored',
+    ]) {
       final m = controller.availableModels
           .firstWhereOrNull((m) => m.recommendedFor.contains(type));
       if (m != null && !picks.contains(m)) picks.add(m);
@@ -1856,6 +2038,8 @@ class ModelView extends GetView<ModelController> {
                   _ModelAvatar(
                       name: name,
                       image: controller.isImageModel(model),
+                      audio: controller.isAudioModel(model),
+                      video: controller.isVideoModel(model),
                       size: 44),
                   const Spacer(),
                   Text(name,
@@ -2427,13 +2611,18 @@ class _FolderImportListState extends State<_FolderImportList> {
 class _ModelAvatar extends StatelessWidget {
   final String name;
   final bool image;
+  final bool audio;
+  final bool video;
   final bool loaded;
   final double size;
-  const _ModelAvatar(
-      {required this.name,
-      this.image = false,
-      this.loaded = false,
-      this.size = 38});
+  const _ModelAvatar({
+    required this.name,
+    this.image = false,
+    this.audio = false,
+    this.video = false,
+    this.loaded = false,
+    this.size = 38,
+  });
 
   static const _families = <(String, String, Color)>[
     ('gemma', 'Ge', Color(0xFF4285F4)),
@@ -2456,6 +2645,12 @@ class _ModelAvatar extends StatelessWidget {
 
   (String, Color) _style() {
     final lower = name.toLowerCase();
+    if (audio) {
+      return ('Au', const Color(0xFF8B5CF6));
+    }
+    if (video) {
+      return ('Vi', const Color(0xFFF97316));
+    }
     if (image) {
       final letters = name.replaceAll(RegExp(r'[^A-Za-z]'), '');
       return (
@@ -2477,6 +2672,8 @@ class _ModelAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppTokens.of(context);
     final (mono, color) = _style();
+    final iconColor =
+        t.isDark ? Color.lerp(color, Colors.white, 0.35) : color;
     return SizedBox(
       width: size,
       height: size,
@@ -2489,15 +2686,21 @@ class _ModelAvatar extends StatelessWidget {
             color: color.withValues(alpha: t.isDark ? 0.22 : 0.14),
             borderRadius: BorderRadius.circular(size * 0.3),
           ),
-          child: Text(
-            mono[0].toUpperCase() + mono.substring(1),
-            style: GoogleFonts.inter(
-              fontSize: size * 0.36,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.3,
-              color: t.isDark ? Color.lerp(color, Colors.white, 0.35) : color,
-            ),
-          ),
+          child: audio || video
+              ? Icon(
+                  audio ? Icons.music_note_rounded : Icons.videocam_rounded,
+                  size: size * 0.5,
+                  color: iconColor,
+                )
+              : Text(
+                  mono[0].toUpperCase() + mono.substring(1),
+                  style: GoogleFonts.inter(
+                    fontSize: size * 0.36,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                    color: iconColor,
+                  ),
+                ),
         ),
         if (loaded)
           Positioned(

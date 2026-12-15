@@ -319,10 +319,15 @@ class ChatView extends GetView<ChatController> {
     }
     if (img.isModelLoaded.value) {
       final b = img.currentBackend.value;
+      final modeLabel = switch (img.activeMediaMode.value) {
+        LocalMediaMode.audio => 'Music / Audio gen',
+        LocalMediaMode.video => 'Video clip gen',
+        LocalMediaMode.image => 'Image generation',
+      };
       return (
         name: pretty(img.loadedModelName.value),
         meta:
-            'Ready · Image generation · ${b == Backend.cpu ? 'CPU' : b.displayName.split(' ').first}',
+            'Ready · $modeLabel · ${b == Backend.cpu ? 'CPU' : b.displayName.split(' ').first}',
         dot: green,
         canUnload: true,
       );
@@ -673,15 +678,33 @@ class ChatView extends GetView<ChatController> {
               final steps = settings.imageSteps.value;
               final size = settings.imageGenSize.value;
               final sizeLabel = size == 0 ? 'Auto' : '${size}px';
+              final mode = localImage.activeMediaMode.value;
               final backend = localImage.currentBackend.value;
               final backendLabel = backend == Backend.cpu
                   ? 'CPU'
                   : (backend == Backend.metal
                       ? 'APPLE NPU'
                       : backend.displayName.split(' ').first.toUpperCase());
-              final accent = backend == Backend.cpu
-                  ? const Color(0xFFFF9500)
-                  : const Color(0xFF34C759);
+              final accent = switch (mode) {
+                LocalMediaMode.audio => const Color(0xFF8B5CF6),
+                LocalMediaMode.video => const Color(0xFFF97316),
+                LocalMediaMode.image => backend == Backend.cpu
+                    ? const Color(0xFFFF9500)
+                    : const Color(0xFF34C759),
+              };
+              final modeIcon = switch (mode) {
+                LocalMediaMode.audio => Icons.music_note_rounded,
+                LocalMediaMode.video => Icons.videocam_rounded,
+                LocalMediaMode.image => Icons.auto_awesome_rounded,
+              };
+              final modeChipLabel = switch (mode) {
+                LocalMediaMode.audio =>
+                  'Music gen · ${steps.clamp(10, 20)} steps · WAV · $backendLabel',
+                LocalMediaMode.video =>
+                  'Video clip · 4 keyframes · GIF · $backendLabel',
+                LocalMediaMode.image =>
+                  'Image gen · $steps ${steps == 1 ? "step" : "steps"} · $sizeLabel · $backendLabel',
+              };
               return Padding(
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
                 child: Row(
@@ -701,12 +724,11 @@ class ChatView extends GetView<ChatController> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.auto_awesome_rounded,
-                                size: 13, color: accent),
+                            Icon(modeIcon, size: 13, color: accent),
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
-                                'Image gen · $steps ${steps == 1 ? "step" : "steps"} · $sizeLabel · $backendLabel',
+                                modeChipLabel,
                                 overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.inter(
                                   fontSize: 11,
@@ -1542,9 +1564,24 @@ class _ImageGenIndicatorState extends State<_ImageGenIndicator>
           final total = widget.controller.imageGenTotal.value;
           final eta = widget.controller.imageGenEstimatedSecs.value;
           final decoding = widget.controller.imageGenDecoding.value;
+          final stage = widget.controller.mediaGenStage.value;
+          final mode = Get.find<LocalImageService>().activeMediaMode.value;
           final hasProgress = total > 0;
           final pct = hasProgress ? (step / total).clamp(0.0, 1.0) : 0.0;
           final isDone = decoding || (hasProgress && step >= total);
+          final headline = stage.isNotEmpty
+              ? stage
+              : isDone
+                  ? switch (mode) {
+                      LocalMediaMode.audio => 'Synthesizing WAV audio…',
+                      LocalMediaMode.video => 'Encoding motion clip…',
+                      LocalMediaMode.image => 'Decoding image',
+                    }
+                  : switch (mode) {
+                      LocalMediaMode.audio => 'Composing music…',
+                      LocalMediaMode.video => 'Generating video clip…',
+                      LocalMediaMode.image => 'Generating image',
+                    };
 
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -1553,7 +1590,7 @@ class _ImageGenIndicatorState extends State<_ImageGenIndicator>
               dots,
               const SizedBox(height: 10),
               Text(
-                isDone ? 'Decoding image' : 'Generating image',
+                headline,
                 style: GoogleFonts.inter(
                   fontSize: 13,
                   color: Theme.of(context).hintColor,
@@ -1586,7 +1623,11 @@ class _ImageGenIndicatorState extends State<_ImageGenIndicator>
                 // Percentage + steps / decoding message
                 Text(
                   isDone
-                      ? 'VAE decode in progress…'
+                      ? switch (mode) {
+                          LocalMediaMode.audio => 'Synthesizing WAV audio…',
+                          LocalMediaMode.video => 'Encoding looping clip…',
+                          LocalMediaMode.image => 'VAE decode in progress…',
+                        }
                       : '${(pct * 100).toStringAsFixed(0)}% · Step $step of $total',
                   style: GoogleFonts.inter(
                     fontSize: 11,

@@ -29,6 +29,10 @@ class SettingsController extends GetxController {
   final nvidiaKey = ''.obs;
   final openRouterKey = ''.obs;
   final deepSeekKey = ''.obs;
+  final huggingFaceKey = ''.obs;
+  final replicateKey = ''.obs;
+  final falKey = ''.obs;
+  final deepgramKey = ''.obs;
   final customCloudName = 'Custom API'.obs;
   final customCloudBaseUrl = ''.obs;
   final customCloudKey = ''.obs;
@@ -42,6 +46,10 @@ class SettingsController extends GetxController {
   final nvidiaModel = 'meta/llama-3.1-8b-instruct'.obs;
   final openRouterModel = 'openai/gpt-4o-mini'.obs;
   final deepSeekModel = 'deepseek-v4-flash'.obs;
+  final huggingFaceModel = 'facebook/musicgen-small'.obs;
+  final replicateModel = 'wan-video/wan-2.1-t2v-480p'.obs;
+  final falModel = 'fal-ai/wan-t2v'.obs;
+  final deepgramModel = 'aura-2-thalia-en'.obs;
   final customCloudModel = ''.obs;
   final globalSystemPrompt = AppConstants.systemPrompt.obs;
   final nvidiaModels = <String>[].obs;
@@ -70,6 +78,10 @@ class SettingsController extends GetxController {
   final nvidiaKeyController = TextEditingController();
   final openRouterKeyController = TextEditingController();
   final deepSeekKeyController = TextEditingController();
+  final huggingFaceKeyController = TextEditingController();
+  final replicateKeyController = TextEditingController();
+  final falKeyController = TextEditingController();
+  final deepgramKeyController = TextEditingController();
   final customCloudNameController = TextEditingController();
   final customCloudBaseUrlController = TextEditingController();
   final customCloudKeyController = TextEditingController();
@@ -87,6 +99,10 @@ class SettingsController extends GetxController {
   final nvidiaModelController = TextEditingController();
   final openRouterModelController = TextEditingController();
   final deepSeekModelController = TextEditingController();
+  final huggingFaceModelController = TextEditingController();
+  final replicateModelController = TextEditingController();
+  final falModelController = TextEditingController();
+  final deepgramModelController = TextEditingController();
   final customCloudModelController = TextEditingController();
 
   Timer? _apiKeyDebounceTimer;
@@ -118,6 +134,10 @@ class SettingsController extends GetxController {
     nvidiaKeyController.dispose();
     openRouterKeyController.dispose();
     deepSeekKeyController.dispose();
+    huggingFaceKeyController.dispose();
+    replicateKeyController.dispose();
+    falKeyController.dispose();
+    deepgramKeyController.dispose();
     customCloudNameController.dispose();
     customCloudBaseUrlController.dispose();
     customCloudKeyController.dispose();
@@ -131,6 +151,10 @@ class SettingsController extends GetxController {
     nvidiaModelController.dispose();
     openRouterModelController.dispose();
     deepSeekModelController.dispose();
+    huggingFaceModelController.dispose();
+    replicateModelController.dispose();
+    falModelController.dispose();
+    deepgramModelController.dispose();
     customCloudModelController.dispose();
     _apiKeyDebounceTimer?.cancel();
     _modelDebounceTimer?.cancel();
@@ -154,6 +178,11 @@ class SettingsController extends GetxController {
     nvidiaKey.value = _hive.getSetting(AppConstants.keyNvidiaKey) ?? '';
     openRouterKey.value = _hive.getSetting(AppConstants.keyOpenRouterKey) ?? '';
     deepSeekKey.value = _hive.getSetting(AppConstants.keyDeepSeekKey) ?? '';
+    huggingFaceKey.value =
+        _hive.getSetting(AppConstants.keyHuggingFaceKey) ?? '';
+    replicateKey.value = _hive.getSetting(AppConstants.keyReplicateKey) ?? '';
+    falKey.value = _hive.getSetting(AppConstants.keyFalKey) ?? '';
+    deepgramKey.value = _hive.getSetting(AppConstants.keyDeepgramKey) ?? '';
     customCloudName.value = _hive.getSetting(AppConstants.keyCustomCloudName,
             defaultValue: 'Custom API') ??
         'Custom API';
@@ -185,6 +214,18 @@ class SettingsController extends GetxController {
     deepSeekModel.value = _hive.getSetting(AppConstants.keyDeepSeekModel,
             defaultValue: 'deepseek-v4-flash') ??
         'deepseek-v4-flash';
+    huggingFaceModel.value = _hive.getSetting(AppConstants.keyHuggingFaceModel,
+            defaultValue: 'facebook/musicgen-small') ??
+        'facebook/musicgen-small';
+    replicateModel.value = _hive.getSetting(AppConstants.keyReplicateModel,
+            defaultValue: 'wan-video/wan-2.1-t2v-480p') ??
+        'wan-video/wan-2.1-t2v-480p';
+    falModel.value = _hive.getSetting(AppConstants.keyFalModel,
+            defaultValue: 'fal-ai/wan-t2v') ??
+        'fal-ai/wan-t2v';
+    deepgramModel.value = _hive.getSetting(AppConstants.keyDeepgramModel,
+            defaultValue: 'aura-2-thalia-en') ??
+        'aura-2-thalia-en';
     customCloudModel.value =
         _hive.getSetting(AppConstants.keyCustomCloudModel) ?? '';
     _loadCustomCloudProfiles();
@@ -249,6 +290,10 @@ class SettingsController extends GetxController {
     nvidiaKeyController.text = nvidiaKey.value;
     openRouterKeyController.text = openRouterKey.value;
     deepSeekKeyController.text = deepSeekKey.value;
+    huggingFaceKeyController.text = huggingFaceKey.value;
+    replicateKeyController.text = replicateKey.value;
+    falKeyController.text = falKey.value;
+    deepgramKeyController.text = deepgramKey.value;
     customCloudNameController.text = customCloudName.value;
     customCloudBaseUrlController.text = customCloudBaseUrl.value;
     customCloudKeyController.text = customCloudKey.value;
@@ -268,7 +313,10 @@ class SettingsController extends GetxController {
     nvidiaModelController.text = nvidiaModel.value;
     openRouterModelController.text = openRouterModel.value;
     deepSeekModelController.text = deepSeekModel.value;
-    customCloudModelController.text = customCloudModel.value;
+    huggingFaceModelController.text = huggingFaceModel.value;
+    replicateModelController.text = replicateModel.value;
+    falModelController.text = falModel.value;
+    deepgramModelController.text = deepgramModel.value;
   }
 
   TextEditingController apiKeyControllerFor(String provider) {
@@ -287,6 +335,14 @@ class SettingsController extends GetxController {
         return openRouterKeyController;
       case 'deepseek':
         return deepSeekKeyController;
+      case 'huggingface':
+        return huggingFaceKeyController;
+      case 'replicate':
+        return replicateKeyController;
+      case 'fal':
+        return falKeyController;
+      case 'deepgram':
+        return deepgramKeyController;
       case 'custom':
         return customCloudKeyController;
       default:
@@ -310,6 +366,14 @@ class SettingsController extends GetxController {
         return openRouterModelController;
       case 'deepseek':
         return deepSeekModelController;
+      case 'huggingface':
+        return huggingFaceModelController;
+      case 'replicate':
+        return replicateModelController;
+      case 'fal':
+        return falModelController;
+      case 'deepgram':
+        return deepgramModelController;
       case 'custom':
         return customCloudModelController;
       default:
@@ -333,6 +397,14 @@ class SettingsController extends GetxController {
         return openRouterModel.value;
       case 'deepseek':
         return deepSeekModel.value;
+      case 'huggingface':
+        return huggingFaceModel.value;
+      case 'replicate':
+        return replicateModel.value;
+      case 'fal':
+        return falModel.value;
+      case 'deepgram':
+        return deepgramModel.value;
       case 'custom':
         return customCloudModel.value;
       default:
@@ -394,6 +466,26 @@ class SettingsController extends GetxController {
         deepSeekKeyController.text = trimmed;
         await _hive.setSetting(AppConstants.keyDeepSeekKey, trimmed);
         break;
+      case 'huggingface':
+        huggingFaceKey.value = trimmed;
+        huggingFaceKeyController.text = trimmed;
+        await _hive.setSetting(AppConstants.keyHuggingFaceKey, trimmed);
+        break;
+      case 'replicate':
+        replicateKey.value = trimmed;
+        replicateKeyController.text = trimmed;
+        await _hive.setSetting(AppConstants.keyReplicateKey, trimmed);
+        break;
+      case 'fal':
+        falKey.value = trimmed;
+        falKeyController.text = trimmed;
+        await _hive.setSetting(AppConstants.keyFalKey, trimmed);
+        break;
+      case 'deepgram':
+        deepgramKey.value = trimmed;
+        deepgramKeyController.text = trimmed;
+        await _hive.setSetting(AppConstants.keyDeepgramKey, trimmed);
+        break;
       case 'custom':
         customCloudKey.value = trimmed;
         customCloudKeyController.text = trimmed;
@@ -454,6 +546,26 @@ class SettingsController extends GetxController {
         deepSeekModel.value = model;
         deepSeekModelController.text = model;
         await _hive.setSetting(AppConstants.keyDeepSeekModel, model);
+        break;
+      case 'huggingface':
+        huggingFaceModel.value = model;
+        huggingFaceModelController.text = model;
+        await _hive.setSetting(AppConstants.keyHuggingFaceModel, model);
+        break;
+      case 'replicate':
+        replicateModel.value = model;
+        replicateModelController.text = model;
+        await _hive.setSetting(AppConstants.keyReplicateModel, model);
+        break;
+      case 'fal':
+        falModel.value = model;
+        falModelController.text = model;
+        await _hive.setSetting(AppConstants.keyFalModel, model);
+        break;
+      case 'deepgram':
+        deepgramModel.value = model;
+        deepgramModelController.text = model;
+        await _hive.setSetting(AppConstants.keyDeepgramModel, model);
         break;
       case 'custom':
         customCloudModel.value = model;

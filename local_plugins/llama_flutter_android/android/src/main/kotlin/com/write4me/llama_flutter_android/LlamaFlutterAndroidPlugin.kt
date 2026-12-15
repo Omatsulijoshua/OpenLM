@@ -412,7 +412,7 @@ class LlamaFlutterAndroidPlugin : FlutterPlugin, LlamaHostApi, ActivityAware {
                 // Loading the Vulkan backend initialises the driver, so skip it
                 // entirely on devices where that step itself is risky.
                 if (isGpuEligibleSoc()) {
-                    nativeInitBackends(context.applicationInfo.nativeLibraryDir, true)
+                    nativeInitBackends(ClusterNative.nativeBackendSearchPaths(context), true)
                 } else {
                     Log.i(TAG, "GPU offload not enabled for SoC ${socDescription()}")
                 }
@@ -466,7 +466,7 @@ class LlamaFlutterAndroidPlugin : FlutterPlugin, LlamaHostApi, ActivityAware {
             System.loadLibrary("llama_jni")
             // Load the CPU backend now; the GPU backend is only loaded on
             // request by detectGpu() for eligible devices.
-            nativeInitBackends(context.applicationInfo.nativeLibraryDir, false)
+            nativeInitBackends(ClusterNative.nativeBackendSearchPaths(context), false)
             null
         } catch (t: Throwable) {
             nativeLoadError = t

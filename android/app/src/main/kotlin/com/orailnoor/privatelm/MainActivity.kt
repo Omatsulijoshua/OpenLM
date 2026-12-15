@@ -33,9 +33,16 @@ class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var importChannel: MethodChannel? = null
+    private var mediaChannel: MethodChannel? = null
+    private var audioPlayer: android.media.MediaPlayer? = null
     private var pendingImportResult: MethodChannel.Result? = null
     private var pendingModelsDir: String? = null
     private val monitoredInAppDownloads = ConcurrentHashMap.newKeySet<Long>()
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        super.onCreate(savedInstanceState)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -225,6 +232,113 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        mediaChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.aichat.ai_chat/media_player")
+        mediaChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "playAudio" -> {
+                    val path = call.argument<String>("path")
+                    if (path.isNullOrBlank() || !File(path).exists()) {
+                        result.error("NOT_FOUND", "Audio file not found.", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        audioPlayer?.release()
+                        val player = android.media.MediaPlayer().apply {
+                            setDataSource(path)
+                            prepare()
+                            setOnCompletionListener {
+                                mainHandler.post {
+                                    mediaChannel?.invokeMethod("onAudioComplete", null)
+                                }
+                            }
+                            start()
+                        }
+                        audioPlayer = player
+                        result.success(mapOf("durationMs" to player.duration))
+                    } catch (e: Exception) {
+                        result.error("PLAY_FAILED", e.message ?: e.toString(), null)
+                    }
+                }
+                "pauseAudio" -> {
+                    try {
+                        if (audioPlayer?.isPlaying == true) audioPlayer?.pause()
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("PAUSE_FAILED", e.message ?: e.toString(), null)
+                    }
+                }
+                "resumeAudio" -> {
+                    try {
+                        audioPlayer?.start()
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("RESUME_FAILED", e.message ?: e.toString(), null)
+                    }
+                }
+                "seekAudio" -> {
+                    val pos = (call.argument<Any>("positionMs") as? Number)?.toInt() ?: 0
+                    try {
+                        audioPlayer?.seekTo(pos)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("SEEK_FAILED", e.message ?: e.toString(), null)
+                    }
+                }
+                "stopAudio" -> {
+                    try {
+                        audioPlayer?.stop()
+                        audioPlayer?.release()
+                        audioPlayer = null
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("STOP_FAILED", e.message ?: e.toString(), null)
+                    }
+                }
+                "getAudioState" -> {
+                    val player = audioPlayer
+                    if (player == null) {
+                        result.success(mapOf("isPlaying" to false, "positionMs" to 0, "durationMs" to 0))
+                    } else {
+                        result.success(
+                            mapOf(
+                                "isPlaying" to runCatching { player.isPlaying }.getOrDefault(false),
+                                "positionMs" to runCatching { player.currentPosition }.getOrDefault(0),
+                                "durationMs" to runCatching { player.duration }.getOrDefault(0),
+                            )
+                        )
+                    }
+                }
+                "openMediaFile" -> {
+                    val path = call.argument<String>("path")
+                    val mimeType = call.argument<String>("mimeType") ?: "*/*"
+                    if (path.isNullOrBlank() || !File(path).exists()) {
+                        result.error("NOT_FOUND", "Media file not found.", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val file = File(path)
+                        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, mimeType)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("OPEN_FAILED", e.message ?: e.toString(), null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        runCatching {
+            audioPlayer?.release()
+            audioPlayer = null
+        }
+        super.onDestroy()
     }
 
     private fun updatesDir(): File =
@@ -239,7 +353,7 @@ class MainActivity : FlutterActivity() {
         val key = "update:$safeName"
 
         val request = DownloadManager.Request(Uri.parse(url)).apply {
-            setTitle("PrivateLM update")
+            setTitle("OpenLM update")
             setDescription(safeName)
             setMimeType("application/vnd.android.package-archive")
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
@@ -969,3 +1083,4 @@ class MainActivity : FlutterActivity() {
         return filename.replace(Regex("""[\\/:*?"<>|]"""), "_")
     }
 }
+

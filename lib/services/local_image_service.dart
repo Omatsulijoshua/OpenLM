@@ -1,8 +1,11 @@
 import 'dart:async';
-import 'dart:io' show File, Platform;
+import 'dart:io' show Directory, File, Platform;
+import 'dart:isolate';
+import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:image/image.dart' as img;
+import 'package:path_provider/path_provider.dart';
 import 'package:sd_flutter_android/sd_flutter_android.dart';
 import '../core/constants.dart';
 import '../core/ui.dart';
@@ -10,6 +13,35 @@ import '../ffi/sd_ffi_bindings.dart';
 import 'app_log_service.dart';
 import 'hive_service.dart';
 import 'sd_isolate_processor.dart';
+import 'spectrogram_audio_synthesizer.dart';
+
+enum LocalMediaMode { image, audio, video }
+
+class LocalAudioResult {
+  final String wavPath;
+  final Uint8List spectrogramPngBytes;
+  final int durationMs;
+
+  const LocalAudioResult({
+    required this.wavPath,
+    required this.spectrogramPngBytes,
+    required this.durationMs,
+  });
+}
+
+class LocalVideoResult {
+  final String gifPath;
+  final Uint8List gifBytes;
+  final int frameCount;
+  final int durationMs;
+
+  const LocalVideoResult({
+    required this.gifPath,
+    required this.gifBytes,
+    required this.frameCount,
+    required this.durationMs,
+  });
+}
 
 class LocalImageService extends GetxService {
   final HiveService _hive = Get.find<HiveService>();
@@ -23,6 +55,7 @@ class LocalImageService extends GetxService {
   final isGenerating = false.obs;
   final progress = 0.0.obs;
   final loadedModelName = ''.obs;
+  final activeMediaMode = LocalMediaMode.image.obs;
   final gpuVendor = 'unknown'.obs;
   final isUsingGpu = false.obs;
   final latestLog = ''.obs;
@@ -35,6 +68,25 @@ class LocalImageService extends GetxService {
       _hive.getSetting<String>(AppConstants.keyImageModelPath);
   String? get lastModelName =>
       _hive.getSetting<String>(AppConstants.keyImageModelName);
+
+  static LocalMediaMode detectMediaMode({
+    String? modelPath,
+    String? modelName,
+  }) {
+    final probe = '${modelName ?? ''} ${modelPath ?? ''}'.toLowerCase();
+    if (probe.contains('riffusion') ||
+        probe.contains('musicgen') ||
+        probe.contains('audio') ||
+        probe.contains('music')) {
+      return LocalMediaMode.audio;
+    }
+    if (probe.contains('_video') ||
+        probe.contains('motion') ||
+        probe.contains('video')) {
+      return LocalMediaMode.video;
+    }
+    return LocalMediaMode.image;
+  }
 
   /// Pick the best GPU backend for a detected vendor.
   /// Returns null if no GPU backend is suitable.
@@ -136,13 +188,20 @@ class LocalImageService extends GetxService {
     }
   }
 
-  Future<String> loadModel(String modelPath,
-      {String? modelName, String? taesdPath}) async {
+  Future<String> loadModel(
+    String modelPath, {
+    String? modelName,
+    String? taesdPath,
+    LocalMediaMode? mediaMode,
+  }) async {
     if (isLoadingModel.value) return 'ERROR: Model is already loading.';
     if (_nativeJobRunning) {
-      return 'ERROR: An image is still generating. Wait for it to finish, '
+      return 'ERROR: Media is still generating. Wait for it to finish, '
           'then load the model.';
     }
+
+    final resolvedMode =
+        mediaMode ?? detectMediaMode(modelPath: modelPath, modelName: modelName);
 
     try {
       if (isModelLoaded.value) {
@@ -189,10 +248,13 @@ class LocalImageService extends GetxService {
             isModelLoaded.value = true;
             isLoadingModel.value = false;
             loadedModelName.value = modelName ?? modelPath.split('/').last;
+            activeMediaMode.value = resolvedMode;
             await _hive.setSetting(AppConstants.keyImageModelPath, modelPath);
             await _hive.setSetting(
                 AppConstants.keyImageModelName, loadedModelName.value);
-            return 'Image model loaded successfully.';
+            await _hive.setSetting(
+                AppConstants.keyMediaGenMode, resolvedMode.name);
+            return 'Model loaded successfully.';
           } else {
             isModelLoaded.value = false;
             isLoadingModel.value = false;
@@ -217,10 +279,13 @@ class LocalImageService extends GetxService {
           isModelLoaded.value = true;
           isLoadingModel.value = false;
           loadedModelName.value = modelName ?? modelPath.split('/').last;
+          activeMediaMode.value = resolvedMode;
           await _hive.setSetting(AppConstants.keyImageModelPath, modelPath);
           await _hive.setSetting(
               AppConstants.keyImageModelName, loadedModelName.value);
-          return 'Image model loaded successfully.';
+          await _hive.setSetting(
+              AppConstants.keyMediaGenMode, resolvedMode.name);
+          return 'Model loaded successfully.';
         }
       }
 
@@ -299,14 +364,17 @@ class LocalImageService extends GetxService {
         isModelLoaded.value = true;
         isLoadingModel.value = false;
         loadedModelName.value = modelName ?? modelPath.split('/').last;
+        activeMediaMode.value = resolvedMode;
         await _hive.setSetting(AppConstants.keyImageModelPath, modelPath);
         await _hive.setSetting(
             AppConstants.keyImageModelName, loadedModelName.value);
         await _hive.setSetting(
+            AppConstants.keyMediaGenMode, resolvedMode.name);
+        await _hive.setSetting(
             AppConstants.keyImageGenBackend, currentBackend.value.index);
         await _hive.setSetting(AppConstants.keyImageGenQuantization,
             currentQuantization.value.index);
-        return 'Image model loaded successfully.';
+        return 'Model loaded successfully.';
       }
 
       isModelLoaded.value = false;
@@ -340,6 +408,7 @@ class LocalImageService extends GetxService {
     print('[LocalImageService] Unloading model...');
     isModelLoaded.value = false;
     loadedModelName.value = '';
+    activeMediaMode.value = LocalMediaMode.image;
     latestLog.value = '';
     if (Platform.isIOS) {
       if (currentBackend.value == Backend.metal) {
@@ -356,6 +425,7 @@ class LocalImageService extends GetxService {
     }
     await _hive.setSetting(AppConstants.keyImageModelPath, '');
     await _hive.setSetting(AppConstants.keyImageModelName, '');
+    await _hive.setSetting(AppConstants.keyMediaGenMode, 'image');
     print('[LocalImageService] Model unloaded.');
   }
 
@@ -583,5 +653,438 @@ class LocalImageService extends GetxService {
               'backend=${currentBackend.value.displayName}, model=${loadedModelName.value}, error=$e');
       return null;
     }
+  }
+
+  /// Generates offline music/audio using a loaded Riffusion SD 1.5 checkpoint
+  /// and converts the resulting spectrogram to a playable 16-bit PCM WAV file.
+  Future<LocalAudioResult?> generateAudio({
+    required String prompt,
+    void Function(int step, int totalSteps, String stage)? onProgress,
+  }) async {
+    lastFailureReason = null;
+    if (_nativeJobRunning) {
+      lastFailureReason = 'Another media generation job is still finishing. '
+          'Try again in a few seconds.';
+      return null;
+    }
+    final jobId = ++_jobId;
+    _nativeJobRunning = true;
+    try {
+      final result = await _generateAudioInternal(
+        prompt: prompt,
+        jobId: jobId,
+        onProgress: (step, total, stage) {
+          if (jobId == _jobId) onProgress?.call(step, total, stage);
+        },
+      );
+      return jobId == _jobId ? result : null;
+    } finally {
+      _nativeJobRunning = false;
+    }
+  }
+
+  Future<LocalAudioResult?> _generateAudioInternal({
+    required String prompt,
+    required int jobId,
+    void Function(int step, int totalSteps, String stage)? onProgress,
+  }) async {
+    if (!isModelLoaded.value) return null;
+    if (!Platform.isIOS && _processor == null) return null;
+    if (isGenerating.value) return null;
+
+    isGenerating.value = true;
+    StreamSubscription? progressSub;
+    StreamSubscription? logSub;
+
+    try {
+      // Riffusion v1 is standard SD 1.5 (non-LCM), so enforce >= 10 steps for
+      // coherent harmonic spectrograms even when defaultImageSteps is 1.
+      final requestedSteps = _hive.getSetting<int>(AppConstants.keyImageSteps,
+              defaultValue: AppConstants.defaultImageSteps) ??
+          AppConstants.defaultImageSteps;
+      final effectiveSteps = currentBackend.value == Backend.cpu
+          ? requestedSteps.clamp(10, 16).toInt()
+          : requestedSteps.clamp(12, 24).toInt();
+
+      final selectedSize = _hive.getSetting<int>(AppConstants.keyImageGenSize,
+              defaultValue: AppConstants.defaultImageGenSize) ??
+          AppConstants.defaultImageGenSize;
+      final specSize = selectedSize >= 512 ? 512 : 384;
+
+      GenerationResult result;
+      if (Platform.isIOS) {
+        final bytes = await SdFlutterAndroid.generateImage(
+          prompt,
+          steps: effectiveSteps,
+          onProgress: (step, total) =>
+              onProgress?.call(step, total, 'Composing audio spectrogram…'),
+        );
+        result = GenerationResult(
+          rgbBytes: bytes,
+          width: 512,
+          height: 512,
+          error: bytes == null ? 'Failed to generate spectrogram on iOS' : null,
+        );
+      } else {
+        progressSub = _processor!.progressStream.listen((update) {
+          onProgress?.call(
+            update.step,
+            update.totalSteps,
+            'Composing audio spectrogram…',
+          );
+        });
+        logSub = _processor!.logStream.listen((log) {
+          latestLog.value = log.message;
+        });
+
+        result = await _processor!.generate(
+          prompt: prompt,
+          width: specSize,
+          height: specSize,
+          steps: effectiveSteps,
+          cfgScale: 7.0,
+        );
+
+        await progressSub.cancel();
+        await logSub.cancel();
+      }
+
+      if (jobId != _jobId) {
+        isGenerating.value = false;
+        return null;
+      }
+
+      if (result.error != null || result.rgbBytes == null) {
+        lastFailureReason = result.error ?? 'Spectrogram generation failed.';
+        Get.find<AppLogService>().error(
+          'Local audio generation failed',
+          details: 'model=${loadedModelName.value}, error=${result.error}',
+        );
+        isGenerating.value = false;
+        return null;
+      }
+
+      onProgress?.call(
+        effectiveSteps,
+        effectiveSteps,
+        'Synthesizing WAV audio…',
+      );
+
+      final rgbBytes = result.rgbBytes!;
+      final width = result.width;
+      final height = result.height;
+
+      final wavBytes = await SpectrogramAudioSynthesizer.synthesizeWavFromRgb(
+        rgbBytes: rgbBytes,
+        width: width,
+        height: height,
+        griffinLimIterations: 12,
+      );
+
+      final pngBytes = await _encodeRgbToPngAsync(rgbBytes, width, height);
+      final wavPath = await _writeGeneratedMediaFile(
+        wavBytes,
+        prefix: 'music',
+        ext: 'wav',
+      );
+
+      final pcmBytes = math.max(0, wavBytes.length - 44);
+      final durationMs = ((pcmBytes / 2) /
+              SpectrogramAudioSynthesizer.sampleRate *
+              1000)
+          .round();
+
+      isGenerating.value = false;
+      return LocalAudioResult(
+        wavPath: wavPath,
+        spectrogramPngBytes: pngBytes,
+        durationMs: durationMs,
+      );
+    } catch (e) {
+      await progressSub?.cancel();
+      await logSub?.cancel();
+      isGenerating.value = false;
+      lastFailureReason = 'Audio synthesis failed: $e';
+      Get.find<AppLogService>().error(
+        'Local audio generation exception',
+        details: 'model=${loadedModelName.value}, error=$e',
+      );
+      return null;
+    }
+  }
+
+  /// Generates an offline looping animated video clip (GIF) by rendering
+  /// sequential SD keyframes with progressive motion cues and smooth
+  /// crossfade interpolation.
+  Future<LocalVideoResult?> generateVideoClip({
+    required String prompt,
+    int keyFrames = 4,
+    void Function(int step, int totalSteps, String stage)? onProgress,
+  }) async {
+    lastFailureReason = null;
+    if (_nativeJobRunning) {
+      lastFailureReason = 'Another media generation job is still finishing. '
+          'Try again in a few seconds.';
+      return null;
+    }
+    final jobId = ++_jobId;
+    _nativeJobRunning = true;
+    try {
+      final result = await _generateVideoClipInternal(
+        prompt: prompt,
+        keyFrames: keyFrames.clamp(3, 6),
+        jobId: jobId,
+        onProgress: (step, total, stage) {
+          if (jobId == _jobId) onProgress?.call(step, total, stage);
+        },
+      );
+      return jobId == _jobId ? result : null;
+    } finally {
+      _nativeJobRunning = false;
+    }
+  }
+
+  Future<LocalVideoResult?> _generateVideoClipInternal({
+    required String prompt,
+    required int keyFrames,
+    required int jobId,
+    void Function(int step, int totalSteps, String stage)? onProgress,
+  }) async {
+    if (!isModelLoaded.value) return null;
+    if (!Platform.isIOS && _processor == null) return null;
+    if (isGenerating.value) return null;
+
+    isGenerating.value = true;
+    StreamSubscription? progressSub;
+    StreamSubscription? logSub;
+
+    try {
+      final requestedSteps = _hive.getSetting<int>(AppConstants.keyImageSteps,
+              defaultValue: AppConstants.defaultImageSteps) ??
+          AppConstants.defaultImageSteps;
+      final stepsPerFrame = requestedSteps.clamp(2, 6).toInt();
+      final totalSteps = keyFrames * stepsPerFrame;
+
+      int availableRamMb = 0;
+      if (Platform.isAndroid) {
+        try {
+          availableRamMb = await SdFlutterAndroid.getAvailableMemory();
+        } catch (_) {}
+      }
+      final frameSize =
+          (currentBackend.value == Backend.cpu || (availableRamMb > 0 && availableRamMb < 2200))
+              ? 256
+              : 320;
+
+      final baseSeed = math.Random().nextInt(1 << 24) + 1;
+      const motionCues = [
+        'opening shot, crisp focus, cinematic lighting',
+        'smooth forward camera motion, cinematic lighting',
+        'dynamic mid-action movement, cinematic lighting',
+        'flowing motion continuation, cinematic lighting',
+        'sweeping parallax motion, cinematic lighting',
+        'closing shot, cohesive lighting',
+      ];
+
+      final rawFrames = <Uint8List>[];
+      int frameWidth = frameSize;
+      int frameHeight = frameSize;
+
+      for (var i = 0; i < keyFrames; i++) {
+        if (jobId != _jobId) {
+          isGenerating.value = false;
+          return null;
+        }
+        final cue = motionCues[i % motionCues.length];
+        final framePrompt = '$prompt, $cue';
+        final stageLabel = 'Rendering frame ${i + 1}/$keyFrames…';
+        onProgress?.call(i * stepsPerFrame, totalSteps, stageLabel);
+
+        GenerationResult result;
+        if (Platform.isIOS) {
+          final bytes = await SdFlutterAndroid.generateImage(
+            framePrompt,
+            steps: stepsPerFrame,
+            onProgress: (step, _) => onProgress?.call(
+              i * stepsPerFrame + step,
+              totalSteps,
+              stageLabel,
+            ),
+          );
+          result = GenerationResult(
+            rgbBytes: bytes,
+            width: 512,
+            height: 512,
+            error: bytes == null ? 'Frame generation failed on iOS' : null,
+          );
+        } else {
+          await progressSub?.cancel();
+          await logSub?.cancel();
+          progressSub = _processor!.progressStream.listen((update) {
+            onProgress?.call(
+              i * stepsPerFrame + update.step,
+              totalSteps,
+              stageLabel,
+            );
+          });
+          logSub = _processor!.logStream.listen((log) {
+            latestLog.value = log.message;
+          });
+
+          result = await _processor!.generate(
+            prompt: framePrompt,
+            width: frameSize,
+            height: frameSize,
+            steps: stepsPerFrame,
+            seed: baseSeed + i,
+            cfgScale: 2.0,
+          );
+        }
+
+        if (result.error != null || result.rgbBytes == null) {
+          lastFailureReason = result.error ?? 'Failed rendering frame ${i + 1}.';
+          await progressSub?.cancel();
+          await logSub?.cancel();
+          isGenerating.value = false;
+          return null;
+        }
+
+        frameWidth = result.width;
+        frameHeight = result.height;
+        rawFrames.add(Uint8List.fromList(result.rgbBytes!));
+      }
+
+      await progressSub?.cancel();
+      await logSub?.cancel();
+
+      if (jobId != _jobId || rawFrames.isEmpty) {
+        isGenerating.value = false;
+        return null;
+      }
+
+      onProgress?.call(totalSteps, totalSteps, 'Encoding motion clip…');
+
+      final encoded = await _encodeBlendedGifAsync(
+        rawFrames: rawFrames,
+        width: frameWidth,
+        height: frameHeight,
+        subSteps: 2,
+        frameDelayCs: 16,
+      );
+
+      final gifPath = await _writeGeneratedMediaFile(
+        encoded.bytes,
+        prefix: 'clip',
+        ext: 'gif',
+      );
+
+      isGenerating.value = false;
+      return LocalVideoResult(
+        gifPath: gifPath,
+        gifBytes: encoded.bytes,
+        frameCount: encoded.frameCount,
+        durationMs: encoded.frameCount * 160,
+      );
+    } catch (e) {
+      await progressSub?.cancel();
+      await logSub?.cancel();
+      isGenerating.value = false;
+      lastFailureReason = 'Video clip generation failed: $e';
+      Get.find<AppLogService>().error(
+        'Local video generation exception',
+        details: 'model=${loadedModelName.value}, error=$e',
+      );
+      return null;
+    }
+  }
+
+  Future<String> _writeGeneratedMediaFile(
+    Uint8List bytes, {
+    required String prefix,
+    required String ext,
+  }) async {
+    final docsDir = await getApplicationDocumentsDirectory();
+    final mediaDir = Directory('${docsDir.path}/generated_media');
+    if (!await mediaDir.exists()) {
+      await mediaDir.create(recursive: true);
+    }
+    final filename =
+        '${prefix}_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    final file = File('${mediaDir.path}/$filename');
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
+
+  static Future<Uint8List> _encodeRgbToPngAsync(
+    Uint8List rgbBytes,
+    int width,
+    int height,
+  ) {
+    final copy = Uint8List.fromList(rgbBytes);
+    return Isolate.run(() {
+      final image = img.Image.fromBytes(
+        width: width,
+        height: height,
+        bytes: copy.buffer,
+        numChannels: 3,
+      );
+      return Uint8List.fromList(img.encodePng(image));
+    });
+  }
+
+  static Future<({Uint8List bytes, int frameCount})> _encodeBlendedGifAsync({
+    required List<Uint8List> rawFrames,
+    required int width,
+    required int height,
+    required int subSteps,
+    required int frameDelayCs,
+  }) {
+    final copies = rawFrames.map((f) => Uint8List.fromList(f)).toList();
+    return Isolate.run(() {
+      final encoder = img.GifEncoder(repeat: 0, samplingFactor: 15);
+      int count = 0;
+
+      img.Image blendRgb(Uint8List a, Uint8List b, double alpha) {
+        final len = a.length;
+        final out = Uint8List(len);
+        final inv = 1.0 - alpha;
+        for (var i = 0; i < len; i++) {
+          out[i] = (a[i] * inv + b[i] * alpha).round().clamp(0, 255);
+        }
+        return img.Image.fromBytes(
+          width: width,
+          height: height,
+          bytes: out.buffer,
+          numChannels: 3,
+        );
+      }
+
+      for (var i = 0; i < copies.length; i++) {
+        final current = copies[i];
+        final next = copies[(i + 1) % copies.length];
+        encoder.addFrame(
+          img.Image.fromBytes(
+            width: width,
+            height: height,
+            bytes: current.buffer,
+            numChannels: 3,
+          ),
+          duration: frameDelayCs,
+        );
+        count++;
+
+        for (var s = 1; s <= subSteps; s++) {
+          final alpha = s / (subSteps + 1);
+          encoder.addFrame(
+            blendRgb(current, next, alpha),
+            duration: frameDelayCs,
+          );
+          count++;
+        }
+      }
+
+      final gifBytes = encoder.finish() ?? Uint8List(0);
+      return (bytes: gifBytes, frameCount: count);
+    });
   }
 }

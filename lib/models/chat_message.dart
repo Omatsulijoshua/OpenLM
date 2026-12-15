@@ -6,8 +6,11 @@ class ChatMessage {
   final String chatId;
   final String role; // 'user', 'assistant', 'system', 'cmd'
   final String content;
-  final String? imageBase64; // For multimodal
+  final String? imageBase64; // For multimodal, generated images, or GIF clips
   final String? imagePath;
+  final String? audioPath; // Local file path for generated WAV/MP3 audio
+  final String? videoPath; // Local file path for generated GIF/MP4 video
+  final String? mediaType; // 'audio', 'video_gif', 'video_mp4'
   final String? fileName;
   final String? fileContent;
   final String? filePath;
@@ -17,7 +20,7 @@ class ChatMessage {
   final bool isCommand;
   final double? tokensPerSec;
   final int? thoughtDurationSeconds;
-  final int? imageGenDurationMs; // Time taken to generate image locally
+  final int? imageGenDurationMs; // Time taken to generate media
   final DateTime timestamp;
 
   // Cache decoded bytes to prevent flickering on re-build
@@ -28,14 +31,19 @@ class ChatMessage {
     return _decodedImageBytes;
   }
 
-  ChatMessage({
+  bool get hasGeneratedAudio => audioPath != null && audioPath!.isNotEmpty;
+  bool get hasGeneratedVideo => videoPath != null && videoPath!.isNotEmpty;
 
+  ChatMessage({
     required this.id,
     required this.chatId,
     required this.role,
     required this.content,
     this.imageBase64,
     this.imagePath,
+    this.audioPath,
+    this.videoPath,
+    this.mediaType,
     this.fileName,
     this.fileContent,
     this.filePath,
@@ -56,6 +64,9 @@ class ChatMessage {
         'content': content,
         'imageBase64': imageBase64,
         'imagePath': imagePath,
+        'audioPath': audioPath,
+        'videoPath': videoPath,
+        'mediaType': mediaType,
         'fileName': fileName,
         'fileContent': fileContent,
         'filePath': filePath,
@@ -76,6 +87,9 @@ class ChatMessage {
         content: map['content'] ?? '',
         imageBase64: map['imageBase64'],
         imagePath: map['imagePath'],
+        audioPath: map['audioPath'],
+        videoPath: map['videoPath'],
+        mediaType: map['mediaType'],
         fileName: map['fileName'],
         fileContent: map['fileContent'],
         filePath: map['filePath'],

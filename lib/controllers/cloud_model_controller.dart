@@ -50,6 +50,8 @@ class CloudModelController extends GetxController {
       'gpt-4.1-mini',
       'gpt-4o',
       'gpt-4o-mini',
+      'tts-1-hd',
+      'tts-1',
     ],
     'deepseek': [
       'deepseek-v4-flash',
@@ -63,6 +65,7 @@ class CloudModelController extends GetxController {
       'gemini-2.0-flash',
       'gemini-1.5-flash',
       'gemini-1.5-pro',
+      'veo-2.0-generate-001',
     ],
     'nvidia': [
       'meta/llama-3.1-8b-instruct',
@@ -70,6 +73,32 @@ class CloudModelController extends GetxController {
       'meta/llama-3.3-70b-instruct',
       'mistralai/mixtral-8x7b-instruct-v0.1',
       'nvidia/llama-3.1-nemotron-70b-instruct',
+    ],
+    'huggingface': [
+      'facebook/musicgen-small',
+      'facebook/musicgen-medium',
+      'suno/bark',
+      'cvssp/audioldm2-music',
+    ],
+    'replicate': [
+      'meta/musicgen',
+      'stability-ai/stable-audio-2.0',
+      'wan-video/wan-2.1-t2v-480p',
+      'minimax/video-01',
+    ],
+    'fal': [
+      'fal-ai/wan-t2v',
+      'fal-ai/ltx-video',
+      'fal-ai/stable-audio',
+      'fal-ai/kling-video/v1.6/standard/text-to-video',
+    ],
+    'deepgram': [
+      'aura-2-thalia-en',
+      'aura-2-apollo-en',
+      'aura-2-luna-en',
+      'aura-2-orion-en',
+      'aura-2-arcas-en',
+      'aura-asteria-en',
     ],
   };
 
@@ -83,7 +112,7 @@ class CloudModelController extends GetxController {
     CloudProviderInfo(
       id: 'openai',
       name: 'OpenAI',
-      description: 'Native OpenAI chat models',
+      description: 'Chat & TTS audio models',
       icon: Icons.auto_awesome,
     ),
     CloudProviderInfo(
@@ -95,7 +124,7 @@ class CloudModelController extends GetxController {
     CloudProviderInfo(
       id: 'google',
       name: 'Google Gemini',
-      description: 'Gemini native API models',
+      description: 'Gemini chat & Veo 2 video',
       icon: Icons.diamond_outlined,
     ),
     CloudProviderInfo(
@@ -103,6 +132,34 @@ class CloudModelController extends GetxController {
       name: 'NVIDIA NIM',
       description: 'OpenAI compatible hosted NIM models',
       icon: Icons.memory_outlined,
+    ),
+    CloudProviderInfo(
+      id: 'deepgram',
+      name: 'Deepgram',
+      description: 'Aura-2 realistic voice & TTS audio',
+      icon: Icons.graphic_eq_rounded,
+      supportsFetch: false,
+    ),
+    CloudProviderInfo(
+      id: 'huggingface',
+      name: 'Hugging Face',
+      description: 'MusicGen & open audio inference',
+      icon: Icons.music_note_rounded,
+      supportsFetch: false,
+    ),
+    CloudProviderInfo(
+      id: 'replicate',
+      name: 'Replicate',
+      description: 'MusicGen audio & Wan 2.1 video',
+      icon: Icons.movie_creation_outlined,
+      supportsFetch: false,
+    ),
+    CloudProviderInfo(
+      id: 'fal',
+      name: 'fal.ai',
+      description: 'Fast Wan 2.1, LTX & Kling video',
+      icon: Icons.bolt_rounded,
+      supportsFetch: false,
     ),
     CloudProviderInfo(
       id: 'custom',
@@ -161,6 +218,14 @@ class CloudModelController extends GetxController {
         return _settings.googleModel.value;
       case 'nvidia':
         return _settings.nvidiaModel.value;
+      case 'huggingface':
+        return _settings.huggingFaceModel.value;
+      case 'replicate':
+        return _settings.replicateModel.value;
+      case 'fal':
+        return _settings.falModel.value;
+      case 'deepgram':
+        return _settings.deepgramModel.value;
       case 'custom':
         return _settings.customCloudModel.value;
       default:
@@ -178,6 +243,14 @@ class CloudModelController extends GetxController {
         return _settings.googleKey.value;
       case 'nvidia':
         return _settings.nvidiaKey.value;
+      case 'huggingface':
+        return _settings.huggingFaceKey.value;
+      case 'replicate':
+        return _settings.replicateKey.value;
+      case 'fal':
+        return _settings.falKey.value;
+      case 'deepgram':
+        return _settings.deepgramKey.value;
       case 'custom':
         return _settings.customCloudKey.value;
       default:
@@ -243,6 +316,19 @@ class CloudModelController extends GetxController {
   List<String> modelTagsFor(String provider, String modelId) {
     final normalized =
         provider == 'google' ? modelId.replaceFirst('models/', '') : modelId;
+    final lower = normalized.toLowerCase();
+    if (lower.startsWith('tts-') ||
+        lower.startsWith('aura') ||
+        lower.contains('musicgen') ||
+        lower.contains('audio') ||
+        lower.contains('bark')) {
+      return const ['AUDIO'];
+    }
+    if (lower.contains('veo') ||
+        lower.contains('t2v') ||
+        lower.contains('video')) {
+      return const ['VIDEO'];
+    }
     if (provider == 'nvidia') return const ['NIM'];
     return modelTagsByProvider[provider]?[normalized] ??
         modelTagsByProvider[provider]?[modelId] ??
@@ -279,6 +365,8 @@ class CloudModelController extends GetxController {
   }
 
   bool canFetchModels(String provider) {
+    final info = providers.firstWhereOrNull((p) => p.id == provider);
+    if (info != null && !info.supportsFetch) return false;
     if (provider == 'custom') return false;
     return apiKeyFor(provider).isNotEmpty;
   }
@@ -367,7 +455,8 @@ class CloudModelController extends GetxController {
   }
 
   Future<void> refreshModels(String provider) async {
-    if (provider == 'custom') return;
+    final info = providers.firstWhereOrNull((p) => p.id == provider);
+    if (provider == 'custom' || (info != null && !info.supportsFetch)) return;
 
     if (apiKeyFor(provider).isEmpty) {
       errorByProvider.remove(provider);

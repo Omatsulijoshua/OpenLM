@@ -19,6 +19,10 @@ class AppConstants {
   static const String keyNvidiaKey = 'nvidia_api_key';
   static const String keyOpenRouterKey = 'openrouter_api_key';
   static const String keyDeepSeekKey = 'deepseek_api_key';
+  static const String keyHuggingFaceKey = 'huggingface_api_key';
+  static const String keyReplicateKey = 'replicate_api_key';
+  static const String keyFalKey = 'fal_api_key';
+  static const String keyDeepgramKey = 'deepgram_api_key';
   static const String keyCustomCloudName = 'custom_cloud_name';
   static const String keyCustomCloudBaseUrl = 'custom_cloud_base_url';
   static const String keyCustomCloudKey = 'custom_cloud_api_key';
@@ -32,6 +36,10 @@ class AppConstants {
   static const String keyNvidiaModel = 'nvidia_model';
   static const String keyOpenRouterModel = 'openrouter_model';
   static const String keyDeepSeekModel = 'deepseek_model';
+  static const String keyHuggingFaceModel = 'huggingface_model';
+  static const String keyReplicateModel = 'replicate_model';
+  static const String keyFalModel = 'fal_model';
+  static const String keyDeepgramModel = 'deepgram_model';
   static const String keyCustomCloudModel = 'custom_cloud_model';
   static const String keyGlobalSystemPrompt = 'global_system_prompt';
   static const String keyLocalModelPath = 'local_model_path';
@@ -50,6 +58,8 @@ class AppConstants {
   static const String keyStopSequences = 'stop_sequences';
   static const String keyImageModelPath = 'image_model_path';
   static const String keyImageModelName = 'image_model_name';
+  static const String keyMediaGenMode = 'media_gen_mode'; // 'image', 'audio', 'video'
+  static const String keyOnboardingCompleted = 'onboarding_completed';
   static const String keyTemperature = 'temperature';
   static const String keyMaxTokens = 'max_tokens';
   static const String keyContextSize = 'context_size';
@@ -388,6 +398,125 @@ class AppConstants {
       'description': 'Highly versatile Anime / Stylized image generator',
       'template': 'sd',
     },
+    // ── Audio & Music Generation ────────────────────────────────────────
+    {
+      'name': 'Riffusion v1 Music (SD 1.5 FP16)',
+      'filename': 'riffusion-model-v1-fp16.safetensors',
+      'recommended': 'audio',
+      'category': 'audio',
+      'url':
+          'https://huggingface.co/webui/riffusion-model-v1/resolve/main/riffusion-model-v1-fp16.safetensors',
+      'size': '2.1 GB',
+      'description':
+          '100% offline local music generator — creates spectrogram riffs and synthesizes playable WAV audio on-device',
+      'template': 'sd',
+      'runtime': 'sd',
+    },
+    {
+      'name': 'Deepgram Aura 2',
+      'filename': 'cloud-deepgram-aura-2',
+      'category': 'audio',
+      'cloud_provider': 'deepgram',
+      'cloud_model': 'aura-2-thalia-en',
+      'url': '',
+      'size': 'Cloud',
+      'description':
+          'Ultra-fast, natural human voice audio synthesis powered by Deepgram Aura-2 TTS',
+      'template': 'cloud',
+      'runtime': 'cloud',
+    },
+    {
+      'name': 'MusicGen Small',
+      'filename': 'cloud-hf-musicgen-small',
+      'category': 'audio',
+      'cloud_provider': 'huggingface',
+      'cloud_model': 'facebook/musicgen-small',
+      'url': '',
+      'size': 'Cloud',
+      'description':
+          'Meta MusicGen — generate music clips from text prompts via Hugging Face Inference API',
+      'template': 'cloud',
+      'runtime': 'cloud',
+    },
+    {
+      'name': 'OpenAI TTS-1 HD',
+      'filename': 'cloud-openai-tts-1-hd',
+      'category': 'audio',
+      'cloud_provider': 'openai',
+      'cloud_model': 'tts-1-hd',
+      'url': '',
+      'size': 'Cloud',
+      'description':
+          'High-definition text-to-speech voice audio generated via OpenAI Audio API',
+      'template': 'cloud',
+      'runtime': 'cloud',
+    },
+    {
+      'name': 'MusicGen Stereo',
+      'filename': 'cloud-replicate-musicgen',
+      'category': 'audio',
+      'cloud_provider': 'replicate',
+      'cloud_model': 'meta/musicgen',
+      'url': '',
+      'size': 'Cloud',
+      'description':
+          'High-fidelity stereo text-to-music generation via Replicate API',
+      'template': 'cloud',
+      'runtime': 'cloud',
+    },
+    // ── Video Generation ────────────────────────────────────────────────
+    {
+      'name': 'Motion Clip LCM (SD 1.5 Offline)',
+      'filename': 'DreamShaper8_LCM_Video.safetensors',
+      'recommended': 'video',
+      'category': 'video',
+      'url':
+          'https://huggingface.co/Lykon/dreamshaper-8-lcm/resolve/main/DreamShaper8_LCM.safetensors',
+      'size': '2.0 GB',
+      'description':
+          '100% offline animated video clip generator — renders multi-frame motion sequences and blends smooth looping clips on-device',
+      'template': 'sd',
+      'runtime': 'sd',
+    },
+    {
+      'name': 'Google Veo 2',
+      'filename': 'cloud-google-veo-2',
+      'category': 'video',
+      'cloud_provider': 'google',
+      'cloud_model': 'veo-2.0-generate-001',
+      'url': '',
+      'size': 'Cloud',
+      'description':
+          'Cinematic HD MP4 video generation powered by Google Gemini Veo 2',
+      'template': 'cloud',
+      'runtime': 'cloud',
+    },
+    {
+      'name': 'Wan 2.1 Video',
+      'filename': 'cloud-fal-wan-t2v',
+      'category': 'video',
+      'cloud_provider': 'fal',
+      'cloud_model': 'fal-ai/wan-t2v',
+      'url': '',
+      'size': 'Cloud',
+      'description':
+          'Smooth HD MP4 text-to-video generation powered by Wan 2.1 on fal.ai',
+      'template': 'cloud',
+      'runtime': 'cloud',
+    },
+    {
+      'name': 'Wan 2.1 480p',
+      'filename': 'cloud-replicate-wan-2.1',
+      'category': 'video',
+      'cloud_provider': 'replicate',
+      'cloud_model': 'wan-video/wan-2.1-t2v-480p',
+      'url': '',
+      'size': 'Cloud',
+      'description':
+          'Open-weights text-to-video MP4 generation via Replicate API',
+      'template': 'cloud',
+      'runtime': 'cloud',
+    },
     {
       'name': 'Qwen 2.5 14B Instruct (Q4_K_M)',
       'filename': 'qwen2.5-14b-instruct-q4_k_m.gguf',
@@ -424,4 +553,10 @@ class AppConstants {
   static const String nvidiaEndpoint = 'https://integrate.api.nvidia.com/v1';
   static const String openRouterEndpoint = 'https://openrouter.ai/api/v1';
   static const String deepSeekEndpoint = 'https://api.deepseek.com';
+  static const String huggingFaceEndpoint =
+      'https://router.huggingface.co/hf-inference/models';
+  static const String replicateEndpoint = 'https://api.replicate.com/v1';
+  static const String falQueueEndpoint = 'https://queue.fal.run';
+  static const String deepgramSpeakEndpoint =
+      'https://api.deepgram.com/v1/speak';
 }

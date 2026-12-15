@@ -112,10 +112,79 @@ static void probeDotprod() {}
 static void probeFp16() {}
 #endif
 
+/// Splits a colon-separated search path string (nativeLibraryDir plus
+/// Android split-APK zip paths like `<apk>!/lib/arm64-v8a`).
+static std::vector<std::string> splitSearchDirs(const std::string& raw) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= raw.size()) {
+        size_t pos = raw.find(':', start);
+        if (pos == std::string::npos) pos = raw.size();
+        if (pos > start) {
+            out.push_back(raw.substr(start, pos - start));
+        }
+        start = pos + 1;
+    }
+    return out;
+}
+
+/// Opens a backend .so whether native libraries were extracted to disk
+/// (extractNativeLibs=true) or kept uncompressed inside the Play Store APK
+/// for 16 KB page alignment (extractNativeLibs=false).
+static void* openBackendLib(const std::string& lib_name, std::string* resolved_out = nullptr) {
+    const auto dirs = splitSearchDirs(g_lib_dir);
+    // 1. Try extracted directory path(s) first when present on disk.
+    for (const auto& dir : dirs) {
+        if (dir.find("!/") != std::string::npos) continue;
+        const std::string full = dir + "/" + lib_name;
+        if (access(full.c_str(), R_OK) != 0) continue;
+        void* handle = dlopen(full.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (handle) {
+            if (resolved_out) *resolved_out = full;
+            return handle;
+        }
+    }
+    // 2. Try bare soname — Android's bionic linker namespace resolves
+    //    uncompressed .so entries directly from base/split APKs.
+    if (void* handle = dlopen(lib_name.c_str(), RTLD_NOW | RTLD_LOCAL)) {
+        if (resolved_out) *resolved_out = lib_name;
+        return handle;
+    }
+    // 3. Try explicit APK zip entry paths (`<apk>!/lib/<abi>/<lib_name>`).
+    for (const auto& dir : dirs) {
+        if (dir.find("!/") == std::string::npos) continue;
+        const std::string zip_path = dir + "/" + lib_name;
+        void* handle = dlopen(zip_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (handle) {
+            if (resolved_out) *resolved_out = zip_path;
+            return handle;
+        }
+    }
+    return nullptr;
+}
+
+/// Loads a backend module via ggml_backend_load using the same multi-tier
+/// lookup (extracted dir -> bare soname -> APK zip entry).
+static ggml_backend_reg_t loadGgmlBackendByName(const std::string& lib_name) {
+    std::string resolved;
+    void* probe = openBackendLib(lib_name, &resolved);
+    if (!probe) {
+        LOGE("Backend library %s could not be dlopen'd (search=%s, err=%s)",
+             lib_name.c_str(), g_lib_dir.c_str(), dlerror());
+        return nullptr;
+    }
+    dlclose(probe);
+    ggml_backend_reg_t reg = ggml_backend_load(resolved.c_str());
+    if (!reg && resolved != lib_name) {
+        reg = ggml_backend_load(lib_name.c_str());
+    }
+    return reg;
+}
+
 /// Loads a CPU variant without ggml's HWCAP-based score check (which
 /// load_backend enforces). Only for features probed above.
-static bool loadCpuVariantUnchecked(const std::string& path) {
-    void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+static bool loadCpuVariantUnchecked(const std::string& lib_name) {
+    void* handle = openBackendLib(lib_name);
     if (!handle) return false;
     using init_fn = ggml_backend_reg_t (*)();
     auto init = reinterpret_cast<init_fn>(dlsym(handle, "ggml_backend_init"));
@@ -131,11 +200,13 @@ static bool loadCpuVariantUnchecked(const std::string& path) {
 static void loadCpuBackendLocked() {
     if (g_cpu_backend_loaded) return;
     std::string best_path;
+    std::string best_lib;
     std::string best_name;
     int best_score = 0;
     for (const char* variant : kCpuVariants) {
-        const std::string path = g_lib_dir + "/libggml-cpu-" + variant + ".so";
-        void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+        const std::string lib_name = std::string("libggml-cpu-") + variant + ".so";
+        std::string resolved;
+        void* handle = openBackendLib(lib_name, &resolved);
         if (!handle) continue;
         using score_fn = int (*)();
         auto score = reinterpret_cast<score_fn>(dlsym(handle, "ggml_backend_score"));
@@ -143,35 +214,39 @@ static void loadCpuBackendLocked() {
         dlclose(handle);
         if (value > best_score) {
             best_score = value;
-            best_path = path;
+            best_path = resolved;
+            best_lib = lib_name;
             best_name = variant;
         }
     }
     if (best_name == "android_armv8.0_1" && cpuRuns(probeDotprod)) {
         const char* variant = cpuRuns(probeFp16) ? "android_armv8.2_2" : "android_armv8.2_1";
-        const std::string path = g_lib_dir + "/libggml-cpu-" + variant + ".so";
-        if (loadCpuVariantUnchecked(path)) {
+        const std::string lib_name = std::string("libggml-cpu-") + variant + ".so";
+        if (loadCpuVariantUnchecked(lib_name)) {
             g_cpu_backend_loaded = true;
             LOGI("CPU backend: %s (kernel hides these features; probed them instead)", variant);
             return;
         }
     }
-    if (!best_path.empty() && ggml_backend_load(best_path.c_str())) {
+    if (!best_path.empty() &&
+        (ggml_backend_load(best_path.c_str()) || loadCpuVariantUnchecked(best_lib))) {
         g_cpu_backend_loaded = true;
-        LOGI("CPU backend: %s (score %d)", best_name.c_str(), best_score);
+        LOGI("CPU backend: %s via %s (score %d)", best_name.c_str(), best_path.c_str(), best_score);
+    } else if (loadCpuVariantUnchecked("libggml-cpu-android_armv8.0_1.so")) {
+        g_cpu_backend_loaded = true;
+        LOGI("CPU backend: android_armv8.0_1 (direct fallback)");
     } else {
-        LOGE("No CPU backend could be loaded from %s", g_lib_dir.c_str());
+        LOGE("No CPU backend could be loaded (search=%s)", g_lib_dir.c_str());
     }
 }
 
 static bool loadGpuBackendLocked() {
     if (g_gpu_backend_loaded) return true;
-    const std::string path = g_lib_dir + "/libggml-vulkan.so";
-    if (ggml_backend_load(path.c_str())) {
+    if (loadGgmlBackendByName("libggml-vulkan.so")) {
         g_gpu_backend_loaded = true;
         LOGI("Vulkan backend loaded");
     } else {
-        LOGE("Vulkan backend unavailable (%s)", path.c_str());
+        LOGE("Vulkan backend unavailable (search=%s)", g_lib_dir.c_str());
     }
     return g_gpu_backend_loaded;
 }
@@ -179,9 +254,8 @@ static bool loadGpuBackendLocked() {
 /// The RPC backend registry (phone cluster), loading it on first use.
 static ggml_backend_reg_t loadRpcBackendLocked() {
     if (!g_rpc_backend_loaded) {
-        const std::string path = g_lib_dir + "/libggml-rpc.so";
-        if (!ggml_backend_load(path.c_str())) {
-            LOGE("RPC backend unavailable (%s)", path.c_str());
+        if (!loadGgmlBackendByName("libggml-rpc.so")) {
+            LOGE("RPC backend unavailable (search=%s)", g_lib_dir.c_str());
             return nullptr;
         }
         g_rpc_backend_loaded = true;

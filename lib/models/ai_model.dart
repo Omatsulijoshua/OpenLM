@@ -2,6 +2,15 @@ class AiModel {
   static const runtimeLlama = 'llama';
   static const runtimeLiteRt = 'litert';
   static const runtimeSd = 'sd';
+  static const runtimeCloud = 'cloud';
+
+  static const categoryGeneral = 'general';
+  static const categoryImage = 'image';
+  static const categoryAudio = 'audio';
+  static const categoryVideo = 'video';
+  static const categoryUncensored = 'uncensored';
+  static const categoryVision = 'vision';
+  static const categoryNpu = 'npu';
 
   static bool hasVisionMarker(String value) {
     final lower = value.toLowerCase();
@@ -11,6 +20,15 @@ class AiModel {
         lower.contains('vision');
   }
 
+  static bool hasAudioMarker(String value) {
+    final lower = value.toLowerCase();
+    return lower.contains('riffusion') ||
+        lower.contains('musicgen') ||
+        lower.contains('audioldm') ||
+        lower.contains('stable-audio') ||
+        lower.contains('tts-1');
+  }
+
   final String name;
   final String filename;
   final String url;
@@ -18,6 +36,9 @@ class AiModel {
   final String description;
   final String template;
   final String runtime;
+  final String category;
+  final String cloudProvider;
+  final String cloudModelId;
   final bool isVision;
   final bool isImported;
   final bool isCustom;
@@ -28,9 +49,13 @@ class AiModel {
   final String mmprojUrl;
 
   bool get hasVisionProjector => mmprojFilename.isNotEmpty;
+  bool get isCloudCatalogModel => cloudProvider.isNotEmpty;
+  bool get isAudioCategory =>
+      category == categoryAudio || hasAudioMarker('$name $filename');
+  bool get isVideoCategory => category == categoryVideo;
 
-  /// Model-list filters ('general', 'vision', 'image', 'uncensored') in
-  /// which this model is tagged as the recommended pick.
+  /// Model-list filters ('general', 'vision', 'image', 'audio', 'video', 'uncensored')
+  /// in which this model is tagged as the recommended pick.
   final Set<String> recommendedFor;
 
   AiModel({
@@ -41,13 +66,19 @@ class AiModel {
     required this.description,
     required this.template,
     String? runtime,
+    this.category = '',
+    this.cloudProvider = '',
+    this.cloudModelId = '',
     this.isVision = false,
     this.isImported = false,
     this.isCustom = false,
     this.mmprojFilename = '',
     this.mmprojUrl = '',
     this.recommendedFor = const {},
-  }) : runtime = runtime ?? runtimeFromFilename(filename, template: template);
+  }) : runtime = runtime ??
+            (cloudProvider.isNotEmpty
+                ? runtimeCloud
+                : runtimeFromFilename(filename, template: template));
 
   factory AiModel.fromMap(Map<String, String> map) => AiModel(
         name: map['name'] ?? '',
@@ -57,6 +88,9 @@ class AiModel {
         description: map['description'] ?? '',
         template: map['template'] ?? 'chatml',
         runtime: map['runtime'],
+        category: map['category'] ?? '',
+        cloudProvider: map['cloud_provider'] ?? '',
+        cloudModelId: map['cloud_model'] ?? '',
         isVision: map['vision'] == 'true',
         isImported: map['imported'] == 'true',
         isCustom: map['custom'] == 'true',
@@ -77,6 +111,9 @@ class AiModel {
         'description': description,
         'template': template,
         'runtime': runtime,
+        if (category.isNotEmpty) 'category': category,
+        if (cloudProvider.isNotEmpty) 'cloud_provider': cloudProvider,
+        if (cloudModelId.isNotEmpty) 'cloud_model': cloudModelId,
         if (isVision) 'vision': 'true',
         if (isImported) 'imported': 'true',
         if (isCustom) 'custom': 'true',
@@ -102,6 +139,9 @@ class AiModel {
     String? description,
     String? template,
     String? runtime,
+    String? category,
+    String? cloudProvider,
+    String? cloudModelId,
     bool? isVision,
     bool? isImported,
     bool? isCustom,
@@ -117,6 +157,9 @@ class AiModel {
       description: description ?? this.description,
       template: template ?? this.template,
       runtime: runtime ?? this.runtime,
+      category: category ?? this.category,
+      cloudProvider: cloudProvider ?? this.cloudProvider,
+      cloudModelId: cloudModelId ?? this.cloudModelId,
       isVision: isVision ?? this.isVision,
       isImported: isImported ?? this.isImported,
       isCustom: isCustom ?? this.isCustom,
