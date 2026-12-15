@@ -262,7 +262,7 @@ jobs:
   build-ios:
     name: Build iOS (Unsigned IPA)
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.platforms == 'all' || github.event.inputs.platforms == 'apple' || github.event.inputs.platforms == 'ios' }}
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - name: Check Xcode toolchain
         run: |
